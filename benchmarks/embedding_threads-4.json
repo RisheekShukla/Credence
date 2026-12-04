@@ -1,0 +1,184 @@
+{
+  "machine": {
+    "cpu": "Intel64 Family 6 Model 154 Stepping 4, GenuineIntel",
+    "physical_cores": 10,
+    "logical_cpus": 12,
+    "ram_total_gb": 15.7,
+    "ram_available_gb_at_start": 2.5,
+    "os": "Windows-11-10.0.26200-SP0"
+  },
+  "method": {
+    "warmup_runs": 3,
+    "timed_runs_by_batch": {
+      "1": 30,
+      "8": 15,
+      "32": 8
+    }
+  },
+  "cold_load": {
+    "rss_start_mb": 17.2,
+    "import_s": 7.57,
+    "rss_after_import_mb": 379.3,
+    "resolve_s": 0.0,
+    "fingerprint_s": 0.17,
+    "from_dir_s": 0.73,
+    "rss_after_load_mb": 540.0,
+    "first_inference_ms": 23.6,
+    "peak_mb": 543.2
+  },
+  "second_process_import_and_load_s": 9.88,
+  "rss_model_delta_mb": 500.1,
+  "torch_threads": 4,
+  "identity": {
+    "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+    "revision_verified": true,
+    "fingerprint": "e854dc442960493dfb8bcbd8f812bf69fe261037663437002b9c82668f63cce4",
+    "library_versions": {
+      "python": "3.12.0",
+      "sentence-transformers": "6.3.0",
+      "transformers": "5.24.1",
+      "tokenizers": "0.23.3",
+      "torch": "2.15.0",
+      "huggingface-hub": "2.5.0",
+      "numpy": "2.5.5"
+    }
+  },
+  "single_query": {
+    "tokens": 25,
+    "runs": 50,
+    "median_ms": 22.28,
+    "p95_ms": 34.67,
+    "min_ms": 19.69,
+    "max_ms": 51.06
+  },
+  "documents": [
+    {
+      "input": "short",
+      "tokens_per_text": [
+        16
+      ],
+      "batch": 1,
+      "runs": 30,
+      "median_ms": 21.01,
+      "p95_ms": 27.43,
+      "min_ms": 13.48,
+      "max_ms": 29.39,
+      "texts_per_s": 47.6,
+      "tokens_per_s": 762
+    },
+    {
+      "input": "short",
+      "tokens_per_text": [
+        16
+      ],
+      "batch": 8,
+      "runs": 15,
+      "median_ms": 59.27,
+      "p95_ms": 65.26,
+      "min_ms": 54.54,
+      "max_ms": 75.57,
+      "texts_per_s": 135.0,
+      "tokens_per_s": 2160
+    },
+    {
+      "input": "short",
+      "tokens_per_text": [
+        16
+      ],
+      "batch": 32,
+      "runs": 8,
+      "median_ms": 194.2,
+      "p95_ms": 210.39,
+      "min_ms": 190.38,
+      "max_ms": 216.9,
+      "texts_per_s": 164.8,
+      "tokens_per_s": 2636
+    },
+    {
+      "input": "medium",
+      "tokens_per_text": [
+        128
+      ],
+      "batch": 1,
+      "runs": 30,
+      "median_ms": 62.45,
+      "p95_ms": 73.59,
+      "min_ms": 59.45,
+      "max_ms": 74.83,
+      "texts_per_s": 16.0,
+      "tokens_per_s": 2050
+    },
+    {
+      "input": "medium",
+      "tokens_per_text": [
+        128
+      ],
+      "batch": 8,
+      "runs": 15,
+      "median_ms": 392.72,
+      "p95_ms": 422.08,
+      "min_ms": 378.52,
+      "max_ms": 422.25,
+      "texts_per_s": 20.4,
+      "tokens_per_s": 2607
+    },
+    {
+      "input": "medium",
+      "tokens_per_text": [
+        128
+      ],
+      "batch": 32,
+      "runs": 8,
+      "median_ms": 1647.13,
+      "p95_ms": 1797.17,
+      "min_ms": 1626.42,
+      "max_ms": 1805.26,
+      "texts_per_s": 19.4,
+      "tokens_per_s": 2487
+    },
+    {
+      "input": "near_limit",
+      "tokens_per_text": [
+        500
+      ],
+      "batch": 1,
+      "runs": 30,
+      "median_ms": 278.42,
+      "p95_ms": 389.23,
+      "min_ms": 235.93,
+      "max_ms": 541.1,
+      "texts_per_s": 3.6,
+      "tokens_per_s": 1796
+    },
+    {
+      "input": "near_limit",
+      "tokens_per_text": [
+        500
+      ],
+      "batch": 8,
+      "runs": 15,
+      "median_ms": 1917.89,
+      "p95_ms": 2033.54,
+      "min_ms": 1832.16,
+      "max_ms": 2118.68,
+      "texts_per_s": 4.2,
+      "tokens_per_s": 2086
+    },
+    {
+      "input": "near_limit",
+      "tokens_per_text": [
+        500
+      ],
+      "batch": 32,
+      "runs": 8,
+      "median_ms": 7849.06,
+      "p95_ms": 8137.66,
+      "min_ms": 7645.54,
+      "max_ms": 8168.44,
+      "texts_per_s": 4.1,
+      "tokens_per_s": 2038
+    }
+  ],
+  "peak_mb_benchmark_process": 890.7,
+  "ram_available_gb_at_end": 1.4
+}

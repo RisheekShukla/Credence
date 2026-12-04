@@ -1,0 +1,85 @@
+"""Domain errors and their mapping to controlled HTTP responses."""
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+
+class IngestionError(Exception):
+    """Base class for every expected, client-caused failure."""
+
+    status_code: int = 400
+    code: str = "ingestion_error"
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+class FileTooLargeError(IngestionError):
+    status_code = 413
+    code = "file_too_large"
+
+
+class UnsupportedFileTypeError(IngestionError):
+    status_code = 415
+    code = "unsupported_file_type"
+
+
+class EmptyFileError(IngestionError):
+    status_code = 400
+    code = "empty_file"
+
+
+class CorruptedPDFError(IngestionError):
+    status_code = 422
+    code = "corrupted_pdf"
+
+
+class EncryptedPDFError(IngestionError):
+    status_code = 422
+    code = "encrypted_pdf"
+
+
+class RequestBodyTooLargeError(StarletteHTTPException):
+    """Raised from inside the ASGI receive channel while the body streams in.
+
+    It must subclass Starlette's HTTPException: FastAPI re-raises those during
+    form parsing, but wraps any other exception into a generic 400.
+    """
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(status_code=413, detail=too_large_message(limit))
+
+
+def too_large_message(limit: int) -> str:
+    return f"Upload exceeds the {limit // (1024 * 1024)} MB limit."
+
+
+def error_payload(code: str, message: str) -> dict[str, dict[str, str]]:
+    return {"error": {"code": code, "message": message}}
+
+
+async def _handle_ingestion_error(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, IngestionError)
+    return JSONResponse(
+        status_code=exc.status_code, content=error_payload(exc.code, exc.message)
+    )
+
+
+async def _handle_body_too_large(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, RequestBodyTooLargeError)
+    return JSONResponse(
+        status_code=413,
+        content=error_payload(FileTooLargeError.code, str(exc.detail)),
+    )
+
+
+def register_exception_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(IngestionError, _handle_ingestion_error)
+    app.add_exception_handler(RequestBodyTooLargeError, _handle_body_too_large)
+
+
+class InvalidChunkingConfigError(IngestionError, ValueError):
+    status_code = 422
+    code = "invalid_chunking_config"

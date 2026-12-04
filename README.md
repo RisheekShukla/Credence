@@ -1,0 +1,207 @@
+# PDF Ingestion Service
+
+A small FastAPI service that pulls the selectable text out of an uploaded PDF, one page at a time, using PyMuPDF.
+
+Milestone 1 covers upload validation and text extraction, and Milestone 2 adds structure-aware chunking. Milestone 3 Phase 3A adds a local embedding model foundation (`app/embedding.py`), which the API does not use yet. The service has no OCR, storage, retrieval or LLM calls.
+
+## Setup
+
+Requires Python 3.10+.
+
+```bash
+python -m venv .venv
+
+# Windows (PowerShell)
+.venv\Scripts\Activate.ps1
+# macOS / Linux
+source .venv/bin/activate
+
+pip install -r requirements-dev.txt   # runtime + test deps
+# or, runtime only:
+pip install -r requirements.txt
+```
+
+## Run
+
+```bash
+uvicorn app.main:app --reload
+```
+
+Interactive docs: http://127.0.0.1:8000/docs
+
+```bash
+curl -F "file=@sample.pdf;type=application/pdf" http://127.0.0.1:8000/documents/extract
+```
+
+## Test
+
+```bash
+pytest              # offline: no model download, torch is never imported
+pytest -m model     # real-model tests for BAAI/bge-small-en-v1.5 (downloads ~134 MB the first time)
+```
+
+The tests build their PDFs in memory with PyMuPDF, so the repo has no binary fixtures.
+
+## API
+
+### `POST /documents/extract`
+
+The request is `multipart/form-data` with one field, `file`, holding a PDF of at most 10 MB.
+
+`200 OK`:
+
+```json
+{
+  "filename": "report.pdf",
+  "page_count": 2,
+  "pages": [
+    { "page_number": 1, "text": "Chapter 1", "needs_ocr": false },
+    { "page_number": 2, "text": "", "needs_ocr": true }
+  ]
+}
+```
+
+Pages are always returned in document order, with `page_number` counting from 1.
+
+All errors use the same shape: `{"error": {"code": "...", "message": "..."}}`
+
+| Status | `code`                  | When                                                         |
+|--------|-------------------------|--------------------------------------------------------------|
+| 400    | `empty_file`            | Upload has zero bytes                                        |
+| 413    | `file_too_large`        | File is over 10 MB, or the request body is over the limit while it streams in |
+| 415    | `unsupported_file_type` | Declared type isn't a PDF type, or the file has no `%PDF-` header |
+| 422    | `corrupted_pdf`         | PyMuPDF can't open or read the file, or the file has no pages |
+| 422    | `encrypted_pdf`         | A password is needed to open the file                        |
+| 422    | (FastAPI default)       | The `file` field is missing                                  |
+
+### `POST /documents/chunk`
+
+Same upload and validation rules as `/documents/extract`. Optional query parameters:
+
+| Parameter       | Default | Rule                                          |
+|-----------------|---------|-----------------------------------------------|
+| `max_chars`     | 1500    | 50–20000; hard limit per chunk, overlap included |
+| `overlap_chars` | 200     | 0 to `max_chars // 2`                          |
+
+Invalid values return `422` with code `invalid_chunking_config`.
+
+```json
+{
+  "filename": "policy.pdf",
+  "page_count": 3,
+  "config": { "max_chars": 1500, "overlap_chars": 200 },
+  "chunks": [
+    {
+      "chunk_id": "c0001",
+      "index": 1,
+      "text": "Refund Policy\nRefunds are allowed...",
+      "page_start": 1,
+      "page_end": 2,
+      "segments": [
+        { "kind": "source", "role": "body", "page_number": 1, "start": 0, "end": 13, "chunk_start": 0, "chunk_end": 13 },
+        { "kind": "separator", "text": "\n", "chunk_start": 13, "chunk_end": 14 },
+        { "kind": "source", "role": "body", "page_number": 1, "start": 14, "end": 40, "chunk_start": 14, "chunk_end": 40 }
+      ],
+      "heuristic_headings": [
+        { "text": "Refund Policy", "level": 1, "page_number": 1, "start": 0, "end": 13, "method": "font_size" }
+      ]
+    }
+  ],
+  "skipped_pages": [ { "page_number": 3, "reason": "no_extractable_text", "needs_ocr": true } ],
+  "ocr_flagged_pages": []
+}
+```
+
+#### Chunking guarantees (checked on every request by `verify_chunks`)
+
+- `len(chunk.text) <= max_chars`, overlap and separators included.
+- `chunk.text` is exactly its segments joined in order.
+- Every `source` segment matches `pages[page_number].text[start:end]` from `/documents/extract`. This includes `overlap` segments.
+- `separator` segments (`" "` or `"\n"`) are the only text inserted during assembly.
+- Every non-whitespace character of every page appears in exactly one `body` segment. Nothing is lost.
+- Overlap is a leading prefix that repeats the previous chunk's trailing text exactly, and never crosses into a new heading section.
+- Identical input gives identical output; IDs are `c0001`, `c0002`, … in page order.
+- Every page with no extractable text is listed in `skipped_pages`.
+
+If an internal bug ever breaks one of these, the request fails with 500 instead of returning bad chunks.
+
+#### Headings are best-effort
+
+A line counts as a heading only if its font is at least 1.2× the document's most common font size, it's at most 120 characters, and it contains a letter or digit. Headings are never inferred from text patterns. `heuristic_headings` may be wrong or incomplete, and is empty when nothing qualifies.
+
+## Embeddings (Phase 3A, not exposed by the API yet)
+
+`app/embedding.py` runs [BAAI/bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) locally on the CPU and returns 384-dimensional `float32` unit vectors.
+
+```bash
+python scripts/demo_similarity.py          # a query vs a relevant and an unrelated passage
+python scripts/benchmark_embedding.py      # load time, memory and latency on this machine
+```
+
+```python
+from app.embedding import EmbeddingModel
+
+model = EmbeddingModel.load()                     # pinned revision from the HF cache
+docs = model.embed_documents(["Refunds are allowed within thirty days."])
+query = model.embed_query("How long do I have to get a refund?")
+score = float(docs.vectors[0] @ query.vectors[0])  # vectors are unit length, so this is the cosine
+```
+
+- **Model identity.** The model is pinned to commit `5c38ec7c…`. Only the 10 files it needs are downloaded, and a SHA-256 fingerprint of them is checked on every load. Each file's hash was checked against Hugging Face's published metadata for that commit. A local directory (`EMBEDDING_MODEL_PATH`) is reported as that revision only when its fingerprint matches; otherwise `revision` is `null`. `trust_remote_code` is always off.
+- **Inputs are never truncated.** The hard limit is 512 tokens per input, counting `[CLS]` and `[SEP]` and, for queries, the 8-token instruction `Represent this sentence for searching relevant passages: `. Passages get no instruction. Over-limit input is rejected before inference. The library would otherwise cut it to 512 tokens without warning. For each batch, the real input length the model receives is compared with our own count, and any mismatch is an error.
+- **Errors carry HTTP codes for Phase 3C.** An oversized or empty query maps to 422. An oversized or empty passage means the chunker broke its own rule, so it maps to 500.
+- **Same tokenizer, separate instance.** `app/tokenization.py` loads the model's own `tokenizer.json` without torch, so token-aware chunking can use it in Phase 3B. On load, its full pipeline configuration and token IDs for a set of test strings must match the model's own preprocessing, or the model refuses to start.
+- **Output checks.** Every result is checked for shape `(n, 384)`, `float32`, finite values and unit length. Inference calls are serialized by a lock.
+
+## Design notes
+
+### Size limit
+
+The limit is enforced at two points:
+
+1. **`app/limits.py` (ASGI middleware).** It rejects a request whose `Content-Length` is over the limit before any of the body is read. It also counts body bytes as they arrive, so chunked uploads and false `Content-Length` values are cut off mid-stream. This matters because Starlette writes multipart uploads to a temp file before the route handler runs.
+2. **`app/upload.py`.** It reads the file in 1 MB chunks and stops at exactly 10 MB of file content. The middleware allows 64 KB on top of 10 MB for multipart framing.
+
+### PDF validation
+
+The client chooses the declared content type, so that check only rejects uploads that are clearly not PDFs (such as `text/plain`). The real check is the `%PDF-` signature in the first 1024 bytes. PyMuPDF then has to open the file, find at least one page and need no password.
+
+### `needs_ocr`
+
+This is a rough hint, not a final decision. A page is flagged when:
+
+- it has no selectable text, **or**
+- it has fewer than 20 non-whitespace characters **and** images cover at least 50% of it.
+
+So a short heading page like "Chapter 1" is not flagged, while a blank page or an image-only scan is. The thresholds are in `app/config.py`. Two cases it misses: scanned pages with a hidden OCR text layer, and text whose fonts don't map to Unicode, which comes out as unreadable characters.
+
+## Layout
+
+```
+app/
+  config.py      limits and thresholds
+  errors.py      domain exceptions -> JSON error responses
+  limits.py      streaming request-body size limit (ASGI middleware)
+  upload.py      content-type check, bounded read, PDF signature check
+  extraction.py  PyMuPDF: open/validate, per-page text, needs_ocr, layout hints
+  chunking.py    structure-aware chunking + invariant verification (pure)
+  tokenization.py  model tokenizer: exact token counts and offsets (no torch)
+  embedding.py   local embedding model: identity, limits, inference, output checks
+  schemas.py     Pydantic response models
+  api.py         POST /documents/extract, POST /documents/chunk
+  main.py        app factory + `app` entrypoint
+tests/
+  pdf_builders.py  in-memory PDF builders
+  conftest.py      TestClient fixture
+  test_extract.py         extraction endpoint tests
+  test_chunking.py        chunking unit tests
+  test_chunk_endpoint.py  chunk endpoint + /extract contract tests
+  fake_embedding.py       tiny in-memory tokenizer + fake model backend
+  test_tokenization.py    tokenizer counting, offsets, lowercasing rule
+  test_embedding_unit.py  limits, errors, batching, locking, identity (fake backend)
+  test_embedding_model.py real-model tests (pytest -m model)
+scripts/
+  benchmark_embedding.py  measured load time, memory and latency
+  demo_similarity.py      query vs relevant/unrelated passage scores
+benchmarks/               benchmark results from this machine
+```

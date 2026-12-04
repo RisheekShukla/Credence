@@ -1,0 +1,47 @@
+# Python environments and caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Secrets and local configuration (never commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+credentials*.json
+
+# Model weights and downloaded model caches (pinned by revision in app/config.py)
+models/
+*.safetensors
+*.bin
+*.onnx
+*.gguf
+*.pt
+*.pth
+.cache/
+
+# Local data: anything real or sensitive stays out of git.
+# Fictional/synthetic documents go in data/synthetic/ and ARE committed.
+data/private/
+data/real/
+data/uploads/
+*.sqlite
+*.sqlite3
+*.db
+
+# Editor / OS / tooling
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.claude/settings.local.json

@@ -1,0 +1,94 @@
+"""Service limits and tuning constants."""
+
+from typing import Final
+
+MAX_UPLOAD_BYTES: Final[int] = 10 * 1024 * 1024  # 10 MB of PDF content
+"""Hard cap on the uploaded file itself."""
+
+MULTIPART_OVERHEAD_BYTES: Final[int] = 64 * 1024
+"""Allowance for multipart boundaries and part headers on top of the file."""
+
+MAX_REQUEST_BYTES: Final[int] = MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES
+"""Cap on the raw HTTP request body, enforced while the body streams in."""
+
+UPLOAD_CHUNK_BYTES: Final[int] = 1024 * 1024
+"""Chunk size used when reading the spooled upload."""
+
+PDF_SIGNATURE: Final[bytes] = b"%PDF-"
+PDF_SIGNATURE_SEARCH_WINDOW: Final[int] = 1024
+"""The PDF spec allows the header to appear anywhere in the first 1024 bytes."""
+
+ALLOWED_CONTENT_TYPES: Final[frozenset[str]] = frozenset(
+    {"application/pdf", "application/x-pdf", "application/octet-stream"}
+)
+"""Declared upload types we accept; the signature check is the real gate."""
+
+# --- Preliminary needs_ocr heuristic -------------------------------------------
+OCR_MIN_TEXT_CHARS: Final[int] = 20
+"""Pages with fewer non-whitespace characters than this are 'low text'."""
+
+OCR_IMAGE_COVERAGE_THRESHOLD: Final[float] = 0.5
+"""A low-text page is flagged if images cover at least this fraction of it."""
+
+# --- Chunking --------------------------------------------------------------------
+DEFAULT_CHUNK_MAX_CHARS: Final[int] = 1500
+DEFAULT_CHUNK_OVERLAP_CHARS: Final[int] = 200
+MIN_CHUNK_MAX_CHARS: Final[int] = 50
+MAX_CHUNK_MAX_CHARS: Final[int] = 20_000
+"""overlap_chars must also be <= max_chars // 2 so every chunk has room for
+new source text (guarantees forward progress)."""
+
+HEADING_FONT_RATIO: Final[float] = 1.2
+"""Best-effort heuristic: a line is a heading candidate if its font is at least
+this multiple of the document's dominant (body) font size."""
+
+HEADING_MAX_CHARS: Final[int] = 120
+"""Heading candidates longer than this are treated as body text."""
+
+# --- Embeddings (Phase 3A: model foundation, not yet exposed by the API) ----------
+EMBEDDING_MODEL_NAME: Final[str] = "BAAI/bge-small-en-v1.5"
+EMBEDDING_MODEL_REVISION: Final[str] = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"
+"""Pinned Hugging Face commit. Upstream changes are never picked up silently."""
+
+EMBEDDING_MODEL_FINGERPRINT: Final[str] = (
+    "e854dc442960493dfb8bcbd8f812bf69fe261037663437002b9c82668f63cce4"
+)
+"""SHA-256 over the (path, size, sha256) manifest of EMBEDDING_MODEL_FILES at the
+pinned revision. Every file hash was checked against Hugging Face's published
+metadata for that commit (LFS sha256 / git blob id). A local model directory is reported as this revision only if
+its files produce the same fingerprint."""
+
+EMBEDDING_MODEL_FILES: Final[tuple[str, ...]] = (
+    "config.json",
+    "config_sentence_transformers.json",
+    "modules.json",
+    "sentence_bert_config.json",
+    "1_Pooling/config.json",
+    "model.safetensors",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "special_tokens_map.json",
+    "vocab.txt",
+)
+"""Everything the model needs; only these are downloaded and fingerprinted
+(the repo also ships pytorch_model.bin and an ONNX export we don't use)."""
+
+EMBEDDING_MODEL_PATH_ENV: Final[str] = "EMBEDDING_MODEL_PATH"
+"""Optional: load from this local directory instead of the Hugging Face cache."""
+
+EMBEDDING_DIMENSION: Final[int] = 384
+EMBEDDING_MAX_TOKENS: Final[int] = 512
+"""Hard limit per input, special tokens ([CLS], [SEP]) and query instruction included."""
+
+EMBEDDING_POOLING: Final[str] = "cls"
+
+EMBEDDING_QUERY_INSTRUCTION: Final[str] = (
+    "Represent this sentence for searching relevant passages: "
+)
+"""Prepended to queries only, by plain string concatenation. Passages get none."""
+
+EMBEDDING_BATCH_SIZE: Final[int] = 32
+EMBEDDING_TORCH_THREADS: Final[int | None] = None
+"""None keeps torch's default. Process-global; set from benchmark results."""
+
+EMBEDDING_NORM_TOLERANCE: Final[float] = 1e-3
