@@ -1,0 +1,98 @@
+# Credence — Intelligent Loan Processing Assistant
+
+A practical AI Engineering learning project with a realistic FinTech use case (not a commercial product). It evolves an existing PDF-ingestion/RAG codebase. The owner is an experienced **Java backend engineer new to Python and AI Engineering**: the goal is genuine understanding, not vibe-coding.
+
+Data is **fictional lending policies and synthetic applicant documents only**. The AI assists with assessment and evidence collection; it must **never independently approve or reject a loan**. Financial calculations and policy rules must be deterministic and auditable (not done by the LLM).
+
+## Working cycle
+
+Understand → Design → Build → Verify → Own.
+
+- Inspect existing code before proposing changes.
+- **Wait for explicit approval before implementing application changes.** Read-only inspection, and running tests, are fine without approval.
+- Preserve existing functionality. Keep implementations small and incremental.
+- No premature optimization or unnecessary abstractions. Do not adopt an AI/agent framework (LangChain, LlamaIndex, etc.) without first explaining why it is needed.
+- Never hide failures or present assumptions as verified facts. Report real test output; say so when something was not run.
+
+## Communication style
+
+- Simple, conversational English. Do not assume AI/Python knowledge, but do not oversimplify the engineering.
+- Explain the problem before the implementation. Prefer concrete input/output examples and execution flows.
+- Explain unfamiliar Python syntax when relevant (relate to Java where it helps).
+- Avoid long responses, repeated summaries and jargon.
+- Don't ask about trivial decisions: recommend a sensible default with brief reasoning. Ask only about consequential architectural decisions.
+- Don't dump whole source files unless asked.
+
+## Before implementation: proposal format
+
+1. **Problem** — what and why.
+2. **Example** — realistic input and expected output.
+3. **Approach** — how it works, in simple terms.
+4. **Code changes** — affected files and their responsibilities.
+5. **Trade-offs** — alternatives and risks.
+6. **Approval required** — only decisions that genuinely need the owner.
+
+## After implementation
+
+1. What was implemented.
+2. Actual before-and-after results.
+3. Walkthrough of the critical execution flow.
+4. Important code snippets, explained.
+5. Test results and what the tests validate.
+6. Known limitations / unresolved issues.
+7. One small practical experiment the owner can run to understand it.
+
+## Review Handoff (required)
+
+The owner uses ChatGPT as an architectural reviewer. End every **significant proposal or implementation** with a concise, standalone **Review Handoff** that an independent reviewer can read without the conversation:
+
+- Current status
+- Proposed or implemented changes
+- Significant architectural decisions
+- Actual test results (if applicable)
+- Risks and unresolved concerns
+- Decisions requiring review
+
+## Git rules
+
+- Remote: `https://github.com/RisheekShukla/Credence.git` (public). Branch: `main`. Authenticated GitHub account: `RisheekShukla` (verify with `gh auth status`; the commit email does not set the authenticated account).
+- Commit identity is **repo-local** (`Risheek Shukla <iamrisheek@gmail.com>`). The global git identity is a different (work) address: never change global git config.
+- **Ask before every push.** Never force-push or overwrite remote history. Commit only when asked.
+- Never commit secrets, `.env*`, model weights, real/sensitive documents. Synthetic documents live in `data/synthetic/` (committed); `data/private/`, `data/real/`, `data/uploads/` are git-ignored. The repo is public.
+
+## Current state (as of the baseline commit)
+
+FastAPI service with `POST /documents/extract` and `POST /documents/chunk`; PyMuPDF extraction; structure-aware, source-traceable chunking with runtime invariants (`verify_chunks`), sized by characters (default) or by embedding-model tokens (`chunk_by=tokens`: target 400 / max 480 / overlap 50, full recount of every chunk); a local embedding module (BAAI/bge-small-en-v1.5, pinned revision, CPU) and exact tokenizer. The tokenizer is used by the API (`shared_tokenizer()`); **embedding itself is not yet exposed**. No storage, retrieval, LLM or OCR yet.
+
+Layout: `app/` (config, errors, limits, upload, extraction, chunking, tokenization, embedding, schemas, api, main), `tests/`, `scripts/`, `benchmarks/`. See `README.md`.
+
+### Commands
+
+```bash
+.venv/Scripts/python.exe -m pytest              # default suite, offline (79 tests)
+.venv/Scripts/python.exe -m pytest -m model     # real-model tests (23; model is cached locally)
+uvicorn app.main:app --reload
+```
+
+Baseline: 79 default + 23 real-model tests passing.
+
+## Approved decisions
+
+- **Token-aware chunking — implemented (opt-in).** Uses the embedding model's tokenizer. Target 400 tokens (a target, not a minimum), flexible up to 480 to finish sentences within the same section; hard model limit 512 including special tokens; 50-token overlap counted inside the budget; token counts are never assumed additive — every assembled chunk is recounted and shortened if needed; never truncates; preserves offsets, pages, headings and traceability; the character chunker and its response shape are unchanged and remain the endpoint default. Semantic chunking deferred until retrieval evaluation justifies it.
+- **Persistent identity — approved.** Introduce persistent document and chunk IDs when adding database storage. Current `c0001`-style IDs are request-local, not globally unique.
+- **PyMuPDF concurrency — deferred.** Leave as is; use sequential uploads in development. Must be fixed before supporting concurrent document processing.
+- **Query token budget — clarify minimally.** `ModelTokenizer.content_budget` (510) is right for passages but misleading for queries (the instruction costs 10 tokens incl. specials, leaving 502). Enforced validation is already correct. No architectural change.
+
+## Roadmap
+
+1. Complete ingestion + embedding generation
+2. PostgreSQL + pgvector persistence
+3. Semantic retrieval
+4. Grounded LLM answers with citations
+5. Hybrid search, reranking, retrieval evaluation
+6. Financial document intelligence and structured extraction
+7. Deterministic financial calculations and policy checks
+8. Tool calling and agentic loan-assessment workflows
+9. Observability, security, evaluation
+
+Later phases (human review, audit trail, access control) should not be blocked by earlier choices, but are not to be built early.

@@ -75,9 +75,23 @@ async def _handle_body_too_large(_: Request, exc: Exception) -> JSONResponse:
     )
 
 
+async def _handle_embedding_error(_: Request, exc: Exception) -> JSONResponse:
+    # EmbeddingError subclasses carry their own status_code/code (503 for a
+    # model that cannot be loaded, 500 for internal failures).
+    status = getattr(exc, "status_code", 500)
+    code = getattr(exc, "code", "embedding_error")
+    message = getattr(exc, "message", str(exc))
+    if status >= 500:  # never leak internal detail
+        message = "Internal embedding error." if status == 500 else "Embedding model unavailable."
+    return JSONResponse(status_code=status, content=error_payload(code, message))
+
+
 def register_exception_handlers(app: FastAPI) -> None:
+    from app.embedding import EmbeddingError  # local: keeps app.errors free of numpy
+
     app.add_exception_handler(IngestionError, _handle_ingestion_error)
     app.add_exception_handler(RequestBodyTooLargeError, _handle_body_too_large)
+    app.add_exception_handler(EmbeddingError, _handle_embedding_error)
 
 
 class InvalidChunkingConfigError(IngestionError, ValueError):
