@@ -38,6 +38,22 @@ MAX_CHUNK_MAX_CHARS: Final[int] = 20_000
 """overlap_chars must also be <= max_chars // 2 so every chunk has room for
 new source text (guarantees forward progress)."""
 
+# Token-aware chunking (opt-in; counts are model input tokens, [CLS]/[SEP] included)
+DEFAULT_CHUNK_TARGET_TOKENS: Final[int] = 400
+"""Preferred chunk size. A target, not a minimum: chunks end early at a section
+boundary or when a sentence/line boundary gives a cleaner cut."""
+
+DEFAULT_CHUNK_MAX_TOKENS: Final[int] = 480
+"""Soft ceiling: a chunk may run past the target up to this to finish a sentence.
+Never above the model's EMBEDDING_MAX_TOKENS."""
+
+DEFAULT_CHUNK_OVERLAP_TOKENS: Final[int] = 50
+"""Tokens repeated from the previous chunk, counted inside the chunk's budget."""
+
+MIN_CHUNK_TARGET_TOKENS: Final[int] = 8
+"""overlap_tokens must also be <= target_tokens // 2 (same forward-progress rule
+as the character-based chunker)."""
+
 HEADING_FONT_RATIO: Final[float] = 1.2
 """Best-effort heuristic: a line is a heading candidate if its font is at least
 this multiple of the document's dominant (body) font size."""

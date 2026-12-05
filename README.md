@@ -78,12 +78,18 @@ All errors use the same shape: `{"error": {"code": "...", "message": "..."}}`
 
 Same upload and validation rules as `/documents/extract`. Optional query parameters:
 
-| Parameter       | Default | Rule                                          |
-|-----------------|---------|-----------------------------------------------|
-| `max_chars`     | 1500    | 50–20000; hard limit per chunk, overlap included |
-| `overlap_chars` | 200     | 0 to `max_chars // 2`                          |
+| Parameter        | Default | Mode   | Rule                                                   |
+|------------------|---------|--------|--------------------------------------------------------|
+| `chunk_by`       | `chars` | —      | `chars` or `tokens`                                    |
+| `max_chars`      | 1500    | chars  | 50–20000; hard limit per chunk, overlap included       |
+| `overlap_chars`  | 200     | chars  | 0 to `max_chars // 2`                                  |
+| `target_tokens`  | 400     | tokens | ≥ 8; preferred size, not a minimum                     |
+| `max_tokens`     | 480     | tokens | ≥ `target_tokens`, ≤ the model limit (512)             |
+| `overlap_tokens` | 50      | tokens | 0 to `target_tokens // 2`; counted inside the budget   |
 
-Invalid values return `422` with code `invalid_chunking_config`.
+Invalid values return `422` with code `invalid_chunking_config`. The response's `config` echoes the parameters of the mode that was used (`{max_chars, overlap_chars}` or `{target_tokens, max_tokens, overlap_tokens}`); in token mode every chunk also carries `token_count`, otherwise it is `null`.
+
+**Token mode** (`chunk_by=tokens`) sizes chunks in the embedding model's own tokens, special tokens included, so every chunk is guaranteed to fit the model. It tokenizes each line with the model's tokenizer (`app/embedding.py: shared_tokenizer`, loaded once, no torch), maps each token back to its page offsets, and ends a chunk at the first sentence end at or past `target_tokens` (up to `max_tokens`), else the last sentence end in the back half before the target, else a line end, else a word boundary, else a hard cut. A new heading always ends a chunk. Overlap repeats the previous chunk's last `overlap_tokens` tokens, starting on a word boundary. Every assembled chunk is **recounted whole**; if the recount exceeds `max_tokens` the cut is moved back and the chunk recounted again. Nothing is ever truncated. If the model files cannot be loaded, the endpoint returns `503 embedding_model_unavailable`.
 
 ```json
 {
@@ -122,6 +128,7 @@ Invalid values return `422` with code `invalid_chunking_config`.
 - Overlap is a leading prefix that repeats the previous chunk's trailing text exactly, and never crosses into a new heading section.
 - Identical input gives identical output; IDs are `c0001`, `c0002`, … in page order.
 - Every page with no extractable text is listed in `skipped_pages`.
+- In token mode, `token_count` equals a fresh `tokenizer.count(chunk.text)` and is `<= max_tokens`.
 
 If an internal bug ever breaks one of these, the request fails with 500 instead of returning bad chunks.
 
@@ -150,7 +157,8 @@ score = float(docs.vectors[0] @ query.vectors[0])  # vectors are unit length, so
 - **Model identity.** The model is pinned to commit `5c38ec7c…`. Only the 10 files it needs are downloaded, and a SHA-256 fingerprint of them is checked on every load. Each file's hash was checked against Hugging Face's published metadata for that commit. A local directory (`EMBEDDING_MODEL_PATH`) is reported as that revision only when its fingerprint matches; otherwise `revision` is `null`. `trust_remote_code` is always off.
 - **Inputs are never truncated.** The hard limit is 512 tokens per input, counting `[CLS]` and `[SEP]` and, for queries, the 8-token instruction `Represent this sentence for searching relevant passages: `. Passages get no instruction. Over-limit input is rejected before inference. The library would otherwise cut it to 512 tokens without warning. For each batch, the real input length the model receives is compared with our own count, and any mismatch is an error.
 - **Errors carry HTTP codes for Phase 3C.** An oversized or empty query maps to 422. An oversized or empty passage means the chunker broke its own rule, so it maps to 500.
-- **Same tokenizer, separate instance.** `app/tokenization.py` loads the model's own `tokenizer.json` without torch, so token-aware chunking can use it in Phase 3B. On load, its full pipeline configuration and token IDs for a set of test strings must match the model's own preprocessing, or the model refuses to start.
+- **Same tokenizer, separate instance.** `app/tokenization.py` loads the model's own `tokenizer.json` without torch; token-aware chunking uses it through `shared_tokenizer()`. On load, its full pipeline configuration and token IDs for a set of test strings must match the model's own preprocessing, or the model refuses to start.
+- **Two budgets.** `ModelTokenizer.content_budget` (510) is the most tokens a *passage* may contribute. Queries get the instruction prepended, which costs 8 tokens, so `EmbeddingModel.query_content_budget` is 502. The enforced limit is the same 512 total in both cases.
 - **Output checks.** Every result is checked for shape `(n, 384)`, `float32`, finite values and unit length. Inference calls are serialized by a lock.
 
 ## Design notes
@@ -184,7 +192,7 @@ app/
   limits.py      streaming request-body size limit (ASGI middleware)
   upload.py      content-type check, bounded read, PDF signature check
   extraction.py  PyMuPDF: open/validate, per-page text, needs_ocr, layout hints
-  chunking.py    structure-aware chunking + invariant verification (pure)
+  chunking.py    structure-aware chunking (by chars or by model tokens) + invariant verification (pure)
   tokenization.py  model tokenizer: exact token counts and offsets (no torch)
   embedding.py   local embedding model: identity, limits, inference, output checks
   schemas.py     Pydantic response models
@@ -196,6 +204,8 @@ tests/
   test_extract.py         extraction endpoint tests
   test_chunking.py        chunking unit tests
   test_chunk_endpoint.py  chunk endpoint + /extract contract tests
+  test_chunking_tokens.py        token-aware chunking on the fake tokenizer, + endpoint
+  test_chunking_tokens_model.py  token-aware chunking with the real tokenizer/model (pytest -m model)
   fake_embedding.py       tiny in-memory tokenizer + fake model backend
   test_tokenization.py    tokenizer counting, offsets, lowercasing rule
   test_embedding_unit.py  limits, errors, batching, locking, identity (fake backend)

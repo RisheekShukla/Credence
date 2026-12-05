@@ -13,6 +13,15 @@ Invariants (enforced at runtime by `verify_chunks`):
      tail, never crosses a heading-started section, and is <= overlap_chars.
   7. Chunk IDs are c0001, c0002, ... in page/offset order.
 
+Two sizing modes share everything above. `ChunkingConfig` measures chunks in
+characters. `TokenChunkingConfig` measures them in the embedding model's own
+tokens (a `ChunkTokenizer` must be supplied); then invariant 1 becomes
+  1'. chunk.token_count == tokenizer.count(chunk.text) <= config.max_tokens,
+where the count is exactly what the model will receive, special tokens
+included. Token mode plans cuts from per-line token offsets but trusts only a
+full recount of the assembled chunk; a chunk that recounts too long is
+shortened, never truncated by the model.
+
 Headings are a best-effort font-size heuristic (see `heuristic_headings`);
 they are never inferred from text patterns and never guaranteed.
 """
@@ -20,18 +29,23 @@ they are never inferred from text patterns and never guaranteed.
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import Literal, Protocol
 
 from app.config import (
     DEFAULT_CHUNK_MAX_CHARS,
+    DEFAULT_CHUNK_MAX_TOKENS,
     DEFAULT_CHUNK_OVERLAP_CHARS,
+    DEFAULT_CHUNK_OVERLAP_TOKENS,
+    DEFAULT_CHUNK_TARGET_TOKENS,
     HEADING_FONT_RATIO,
     HEADING_MAX_CHARS,
     MAX_CHUNK_MAX_CHARS,
     MIN_CHUNK_MAX_CHARS,
+    MIN_CHUNK_TARGET_TOKENS,
 )
 from app.errors import InvalidChunkingConfigError
 from app.extraction import LayoutLine, PageLayout, PageText
+from app.tokenization import TokenizedText
 
 SegmentRole = Literal["body", "overlap"]
 SkipReason = Literal["no_extractable_text"]
@@ -58,6 +72,46 @@ class ChunkingConfig:
                 f"overlap_chars must be between 0 and max_chars // 2 "
                 f"({self.max_chars // 2}), got {self.overlap_chars}."
             )
+
+
+@dataclass(frozen=True, slots=True)
+class TokenChunkingConfig:
+    """Sizes in model input tokens ([CLS]/[SEP] included), as `tokenizer.count`
+    reports them. `max_tokens` is checked against the tokenizer's own hard
+    limit in `chunk_pages`, because the config alone does not know the model."""
+
+    target_tokens: int = DEFAULT_CHUNK_TARGET_TOKENS
+    max_tokens: int = DEFAULT_CHUNK_MAX_TOKENS
+    overlap_tokens: int = DEFAULT_CHUNK_OVERLAP_TOKENS
+
+    def __post_init__(self) -> None:
+        if self.target_tokens < MIN_CHUNK_TARGET_TOKENS:
+            raise InvalidChunkingConfigError(
+                f"target_tokens must be at least {MIN_CHUNK_TARGET_TOKENS}, got {self.target_tokens}."
+            )
+        if self.max_tokens < self.target_tokens:
+            raise InvalidChunkingConfigError(
+                f"max_tokens ({self.max_tokens}) must be >= target_tokens ({self.target_tokens})."
+            )
+        if not 0 <= self.overlap_tokens <= self.target_tokens // 2:
+            raise InvalidChunkingConfigError(
+                f"overlap_tokens must be between 0 and target_tokens // 2 "
+                f"({self.target_tokens // 2}), got {self.overlap_tokens}."
+            )
+
+
+class ChunkTokenizer(Protocol):
+    """What token mode needs from a tokenizer. `app.tokenization.ModelTokenizer`
+    satisfies it; tests use a tiny in-memory one. Must be safe to share across
+    threads (ModelTokenizer locks internally)."""
+
+    max_tokens: int
+    """Hard limit per model input, special tokens included."""
+    special_tokens_per_input: int
+
+    def encode(self, text: str) -> TokenizedText: ...
+
+    def count(self, text: str) -> int: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +159,8 @@ class Chunk:
     page_end: int
     segments: tuple[Segment, ...]
     heuristic_headings: tuple[HeadingRef, ...]  # outermost first; may be empty
+    token_count: int | None = None
+    """Exact `tokenizer.count(text)` in token mode; None in character mode."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,13 +186,30 @@ class ChunkingInvariantError(RuntimeError):
 
 def chunk_pages(
     pages: Sequence[PageText],
-    config: ChunkingConfig | None = None,
+    config: ChunkingConfig | TokenChunkingConfig | None = None,
     layouts: Mapping[int, PageLayout] | None = None,
+    tokenizer: ChunkTokenizer | None = None,
 ) -> ChunkingResult:
     """Chunk pages (in order). `layouts` (keyed by page_number) is optional;
-    without it, no headings are detected and every line is plain text."""
+    without it, no headings are detected and every line is plain text.
+
+    The type of `config` selects the mode: `ChunkingConfig` (default) sizes
+    chunks in characters and ignores `tokenizer`; `TokenChunkingConfig` sizes
+    them in tokens and requires one."""
     config = config or ChunkingConfig()
     layouts = layouts or {}
+    if isinstance(config, TokenChunkingConfig):
+        if tokenizer is None:
+            raise TypeError("TokenChunkingConfig requires a tokenizer.")
+        if config.max_tokens > tokenizer.max_tokens:
+            raise InvalidChunkingConfigError(
+                f"max_tokens ({config.max_tokens}) exceeds the model limit "
+                f"({tokenizer.max_tokens})."
+            )
+        if config.target_tokens - tokenizer.special_tokens_per_input < 2:
+            raise InvalidChunkingConfigError(
+                "target_tokens leaves no room for content after special tokens."
+            )
     _check_page_order(pages)
     texts = {page.page_number: page.text for page in pages}
 
@@ -158,11 +231,19 @@ def chunk_pages(
 
     chunks: list[Chunk] = []
     for path, section_units in _sections(units, headings):
-        chunks.extend(
-            _chunk_section(path, section_units, texts, config, len(chunks) + 1)
-        )
+        if isinstance(config, TokenChunkingConfig):
+            assert tokenizer is not None
+            chunks.extend(
+                _chunk_section_tokens(
+                    path, section_units, texts, config, tokenizer, len(chunks) + 1
+                )
+            )
+        else:
+            chunks.extend(
+                _chunk_section(path, section_units, texts, config, len(chunks) + 1)
+            )
 
-    verify_chunks(chunks, pages, config)
+    verify_chunks(chunks, pages, config, tokenizer)
     return ChunkingResult(tuple(chunks), tuple(skipped), tuple(ocr_flagged))
 
 
@@ -468,7 +549,12 @@ def _with_overlap(
     return nxt
 
 
-def _finish(builder: _ChunkBuilder, path: tuple[HeadingRef, ...], index: int) -> Chunk:
+def _finish(
+    builder: _ChunkBuilder,
+    path: tuple[HeadingRef, ...],
+    index: int,
+    token_count: int | None = None,
+) -> Chunk:
     pages = [s.page_number for s in builder.segments if isinstance(s, SourceSegment)]
     return Chunk(
         chunk_id=f"c{index:04d}",
@@ -478,6 +564,7 @@ def _finish(builder: _ChunkBuilder, path: tuple[HeadingRef, ...], index: int) ->
         page_end=max(pages),
         segments=tuple(builder.segments),
         heuristic_headings=path,
+        token_count=token_count,
     )
 
 
@@ -506,15 +593,198 @@ def _skip_whitespace(text: str, pos: int, end: int) -> int:
     return pos
 
 
+# --- Token-aware chunk assembly ----------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class _Tok:
+    """One model token located in the page text, plus the boundary facts the cut
+    rules need. Offsets are absolute positions in texts[page_number]."""
+
+    uid: int
+    page_number: int
+    start: int
+    end: int
+    first_in_unit: bool
+    last_in_unit: bool  # a line end
+    word_start: bool  # preceded by whitespace or the start of the unit
+    sentence_end: bool  # ends with . ! ? and is followed by whitespace/line end
+
+
+def _section_tokens(
+    units: Sequence[_Unit], texts: Mapping[int, str], tokenizer: ChunkTokenizer
+) -> tuple[list[_Tok], dict[int, _Unit]]:
+    """Tokenize each unit (line) on its own and map every content token back to
+    page offsets. A unit whose text yields no tokens (e.g. only characters the
+    normalizer drops) becomes one pseudo-token, so its text is never lost."""
+    toks: list[_Tok] = []
+    by_uid: dict[int, _Unit] = {}
+    for unit in units:
+        by_uid[unit.uid] = unit
+        text = texts[unit.page_number]
+        encoded = tokenizer.encode(text[unit.start : unit.end])
+        spans = [
+            (unit.start + a, unit.start + b)
+            for (a, b), special in zip(encoded.offsets, encoded.special_mask)
+            if not special and b > a
+        ]
+        if not spans:
+            spans = [(unit.start, unit.end)]
+        last = len(spans) - 1
+        for i, (start, end) in enumerate(spans):
+            toks.append(
+                _Tok(
+                    uid=unit.uid,
+                    page_number=unit.page_number,
+                    start=start,
+                    end=end,
+                    first_in_unit=i == 0,
+                    last_in_unit=i == last,
+                    word_start=i == 0 or text[start - 1].isspace(),
+                    sentence_end=text[end - 1] in _SENTENCE_END
+                    and (i == last or text[end].isspace()),
+                )
+            )
+    return toks, by_uid
+
+
+def _chunk_section_tokens(
+    path: tuple[HeadingRef, ...],
+    units: list[_Unit],
+    texts: Mapping[int, str],
+    config: TokenChunkingConfig,
+    tokenizer: ChunkTokenizer,
+    first_index: int,
+) -> list[Chunk]:
+    """Walk the section's token stream, cutting chunks of about target_tokens.
+
+    Budgets below are *content* tokens: the config's totals minus the special
+    tokens the model adds. Overlap is counted inside the budget. The plan from
+    per-line offsets is only a plan; every assembled chunk is recounted whole
+    and shortened until it fits, so the model never sees an over-limit input."""
+    toks, by_uid = _section_tokens(units, texts, tokenizer)
+    specials = tokenizer.special_tokens_per_input
+    budget = config.max_tokens - specials
+    target = config.target_tokens - specials
+
+    chunks: list[Chunk] = []
+    pos = 0
+    overlap: tuple[int, int] = (0, 0)  # [lo, hi) token indexes carried from the previous chunk
+    while pos < len(toks):
+        room = budget - (overlap[1] - overlap[0])
+        if room < 1:
+            raise ChunkingInvariantError("overlap leaves no room for body tokens.")
+        take = _choose_cut(toks, pos, target - (overlap[1] - overlap[0]), room)
+
+        while True:
+            builder = _assemble_tokens(toks, by_uid, overlap, (pos, pos + take), texts)
+            count = tokenizer.count(builder.text())
+            if count <= config.max_tokens:
+                break
+            if take == 1:  # even one body token is too much: something is badly wrong
+                raise ChunkingInvariantError(
+                    f"chunk recounts to {count} tokens with a single body token."
+                )
+            take = _back_off(toks, pos, take)
+
+        chunks.append(_finish(builder, path, first_index + len(chunks), count))
+        overlap = _overlap_range(toks, pos, pos + take, config.overlap_tokens)
+        pos += take
+    return chunks
+
+
+def _choose_cut(toks: Sequence[_Tok], pos: int, target: int, room: int) -> int:
+    """How many body tokens the next chunk takes, in priority order:
+    everything left if it fits; the first sentence end at or past the target;
+    the last sentence end in the back half before the target; the last line
+    end; the last word boundary; a hard cut at `room`."""
+    remaining = len(toks) - pos
+    if remaining <= room:
+        return remaining
+    target = max(1, min(target, room))
+
+    for k in range(target, room + 1):
+        if toks[pos + k - 1].sentence_end:
+            return k
+    for k in range(target - 1, max(1, target // 2) - 1, -1):
+        if toks[pos + k - 1].sentence_end:
+            return k
+    for k in range(room, 0, -1):
+        if toks[pos + k - 1].last_in_unit:
+            return k
+    for k in range(room, 0, -1):
+        if toks[pos + k].word_start:
+            return k
+    return room
+
+
+def _back_off(toks: Sequence[_Tok], pos: int, take: int) -> int:
+    """Shorten a planned cut: to the previous word boundary if there is one,
+    otherwise by a single token."""
+    for k in range(take - 1, 0, -1):
+        if toks[pos + k].word_start:
+            return k
+    return take - 1
+
+
+def _overlap_range(
+    toks: Sequence[_Tok], lo: int, hi: int, overlap_tokens: int
+) -> tuple[int, int]:
+    """The last `overlap_tokens` body tokens of [lo, hi), moved forward to start
+    on a word boundary. Empty when no boundary falls inside the window."""
+    start = max(lo, hi - overlap_tokens)
+    while start < hi and not toks[start].word_start:
+        start += 1
+    return (start, hi)
+
+
+def _assemble_tokens(
+    toks: Sequence[_Tok],
+    by_uid: Mapping[int, _Unit],
+    overlap: tuple[int, int],
+    body: tuple[int, int],
+    texts: Mapping[int, str],
+) -> _ChunkBuilder:
+    """Turn token ranges into segments. Consecutive tokens of one unit become a
+    single source span (so the original spacing between them is kept); a span
+    that starts/ends a unit is widened to the unit's own edges, exactly as the
+    character-based chunker does."""
+    builder = _ChunkBuilder()
+    for role, (lo, hi) in (("overlap", overlap), ("body", body)):
+        i = lo
+        while i < hi:
+            j = i
+            while j + 1 < hi and toks[j + 1].uid == toks[i].uid:
+                j += 1
+            first, last = toks[i], toks[j]
+            unit = by_uid[first.uid]
+            start = unit.start if first.first_in_unit else first.start
+            end = unit.end if last.last_in_unit else last.end
+            sep = builder.separator_before(first.uid)
+            if sep:
+                builder.add_separator(sep)
+            builder.add_source(
+                first.page_number, start, end, texts[first.page_number], role, first.uid
+            )
+            i = j + 1
+    return builder
+
+
 # --- Invariant verification --------------------------------------------------------
 
 
 def verify_chunks(
-    chunks: Sequence[Chunk], pages: Sequence[PageText], config: ChunkingConfig
+    chunks: Sequence[Chunk],
+    pages: Sequence[PageText],
+    config: ChunkingConfig | TokenChunkingConfig,
+    tokenizer: ChunkTokenizer | None = None,
 ) -> None:
     """Raise ChunkingInvariantError if any documented invariant is violated."""
     texts = {page.page_number: page.text for page in pages}
     covered = {number: bytearray(len(text)) for number, text in texts.items()}
+    token_mode = isinstance(config, TokenChunkingConfig)
+    if token_mode and tokenizer is None:
+        raise TypeError("verifying a TokenChunkingConfig result requires the tokenizer.")
 
     previous: Chunk | None = None
     for expected, chunk in enumerate(chunks, start=1):
@@ -523,7 +793,16 @@ def verify_chunks(
         previous = chunk
         _require(chunk.index == expected and chunk.chunk_id == f"c{expected:04d}",
                  f"{where}: non-sequential id/index")
-        _require(len(chunk.text) <= config.max_chars, f"{where}: exceeds max_chars")
+        if token_mode:
+            assert tokenizer is not None and isinstance(config, TokenChunkingConfig)
+            _require(chunk.token_count is not None, f"{where}: missing token_count")
+            _require(chunk.token_count == tokenizer.count(chunk.text),
+                     f"{where}: token_count does not match a recount")
+            _require(chunk.token_count <= config.max_tokens,
+                     f"{where}: exceeds max_tokens")
+        else:
+            _require(chunk.token_count is None, f"{where}: token_count set in char mode")
+            _require(len(chunk.text) <= config.max_chars, f"{where}: exceeds max_chars")
         _require(bool(chunk.segments), f"{where}: no segments")
         _require(isinstance(chunk.segments[0], SourceSegment)
                  and isinstance(chunk.segments[-1], SourceSegment),

@@ -233,6 +233,34 @@ def resolve_model_dir(local_path: str | Path | None = None) -> ResolvedModel:
         ) from exc
 
 
+# --- Shared tokenizer (token-aware chunking without loading torch) --------------------
+
+_shared_tokenizer: ModelTokenizer | None = None
+_shared_tokenizer_lock = threading.Lock()
+
+
+def shared_tokenizer() -> ModelTokenizer:
+    """The process-wide tokenizer for token-aware chunking, created on first use.
+
+    Loads only `tokenizer.json` (no torch, no model weights); the first call may
+    download the model files if the Hugging Face cache is empty. The lock makes
+    the lazy creation safe when several request threads arrive at once, and
+    ModelTokenizer itself locks every encode/count, so the instance can be
+    shared freely afterwards. Raises ModelLoadError / ModelVerificationError
+    like `EmbeddingModel.load`."""
+    global _shared_tokenizer
+    with _shared_tokenizer_lock:
+        if _shared_tokenizer is None:
+            model_dir = resolve_model_dir().path
+            try:
+                _shared_tokenizer = ModelTokenizer.from_model_dir(
+                    model_dir, config.EMBEDDING_MAX_TOKENS
+                )
+            except TokenizerConfigError as exc:
+                raise ModelVerificationError(str(exc)) from exc
+        return _shared_tokenizer
+
+
 # --- Backend seam (real model or a test fake) ----------------------------------------
 
 
@@ -352,6 +380,14 @@ class EmbeddingModel:
 
     def count_query_tokens(self, query: str) -> int:
         return self.tokenizer.count(self.query_text(query))
+
+    @property
+    def query_content_budget(self) -> int:
+        """Most tokens the query text itself may contribute: the model limit
+        minus special tokens minus the instruction. `tokenizer.count` of the
+        bare instruction already includes the special tokens, so this is simply
+        limit - count(instruction). Passages use `tokenizer.content_budget`."""
+        return self.identity.max_tokens - self.tokenizer.count(self.query_instruction)
 
     # Embedding.
 

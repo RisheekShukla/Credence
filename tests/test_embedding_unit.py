@@ -85,6 +85,14 @@ def test_query_limit_counts_the_instruction() -> None:
     assert backend.prepare_calls == [[model.query_instruction + six]]
 
 
+def test_query_content_budget_subtracts_the_instruction() -> None:
+    model, _ = fake_model()
+
+    assert model.tokenizer.content_budget == 14  # passages: 16 - [CLS]/[SEP]
+    assert model.query_content_budget == 6  # queries: 16 - count(instruction)=10
+    assert model.count_query_tokens("the cat sat on the mat") == 16  # 6 words fit exactly
+
+
 def test_query_is_embedded_with_instruction_and_passages_without() -> None:
     model, backend = fake_model()
 

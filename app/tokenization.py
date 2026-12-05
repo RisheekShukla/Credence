@@ -68,7 +68,10 @@ class ModelTokenizer:
 
     @property
     def content_budget(self) -> int:
-        """Most non-special tokens one input may have."""
+        """Most non-special tokens one *passage* may have (max_tokens minus
+        [CLS]/[SEP]). Not valid for queries: the embedding model prepends an
+        instruction to those, which costs tokens too. Use
+        `EmbeddingModel.query_content_budget` for queries."""
         return self.max_tokens - self.special_tokens_per_input
 
     def encode(self, text: str) -> TokenizedText:
