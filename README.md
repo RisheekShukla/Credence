@@ -1,12 +1,12 @@
 # Credence Document Service
 
-The ingestion half of Credence, an intelligent loan-processing assistant (a learning project on fictional lending policies and synthetic documents). A FastAPI service that extracts text from PDFs with PyMuPDF, chunks it with full source traceability (by characters or by embedding-model tokens) and embeds the chunks with a local BAAI/bge-small-en-v1.5 model.
+The ingestion half of Credence, an intelligent loan-processing assistant (a learning project on fictional lending policies and synthetic documents). A FastAPI service that extracts text from PDFs with PyMuPDF, chunks it with full source traceability (by characters or by embedding-model tokens), embeds the chunks with a local BAAI/bge-small-en-v1.5 model and stores documents, chunks and vectors in PostgreSQL + pgvector.
 
-Milestones so far: 1 upload validation and extraction; 2 structure-aware chunking; 3A local embedding model; 3B token-aware chunking; 3C embedding endpoints with a one-at-a-time inference gate. No OCR, storage, retrieval or LLM calls yet.
+Milestones so far: 1 upload validation and extraction; 2 structure-aware chunking; 3A local embedding model; 3B token-aware chunking; 3C embedding endpoints with a one-at-a-time inference gate; 4 PostgreSQL + pgvector persistence with persistent document/chunk IDs and exact-duplicate detection. No OCR, retrieval, ANN index or LLM calls yet.
 
 ## Setup
 
-Requires Python 3.10+.
+Requires Python 3.10+ and Docker (for PostgreSQL).
 
 ```bash
 python -m venv .venv
@@ -21,13 +21,23 @@ pip install -r requirements-dev.txt   # runtime + test deps
 pip install -r requirements.txt
 ```
 
+### Database
+
+```bash
+cp .env.example .env            # then change POSTGRES_PASSWORD (and the two URLs to match)
+docker compose up -d            # pgvector/pgvector:pg17, port 5432 bound to 127.0.0.1 only
+python -m app.db migrate        # applies db/migrations/*.sql not yet applied
+```
+
+`.env` is git-ignored and holds the only copy of the password; `docker compose` reads the `POSTGRES_*` variables, the app and the migrate command read `DATABASE_URL` (environment first, then `.env`). The container creates two databases on first start: `credence` (development) and `credence_test` (used by `pytest -m db`). Inspect with `docker compose exec db psql -U credence -d credence`.
+
 ## Run
 
 ```bash
 uvicorn app.main:app --reload        # one worker: the model lives in this process
 ```
 
-Startup loads and verifies the embedding model (about 8 s cold, ~540 MB RSS, downloading ~134 MB on first ever run). If the model cannot be loaded or verified the server **does not start**: a half-working service would hide a misconfiguration.
+Startup loads and verifies the embedding model (about 8 s cold, ~540 MB RSS, downloading ~134 MB on first ever run), then opens the connection pool and checks that pgvector is installed and the schema is at the version the code expects. If any of that fails the server **does not start**: a half-working service would hide a misconfiguration.
 
 Interactive docs: http://127.0.0.1:8000/docs
 
@@ -38,11 +48,12 @@ curl -F "file=@sample.pdf;type=application/pdf" http://127.0.0.1:8000/documents/
 ## Test
 
 ```bash
-pytest              # offline: no model download, torch is never imported
+pytest              # offline: no model download, no database, torch is never imported
 pytest -m model     # real-model tests for BAAI/bge-small-en-v1.5 (downloads ~134 MB the first time)
+pytest -m db        # persistence tests against credence_test (needs docker compose up -d and TEST_DATABASE_URL)
 ```
 
-The tests build their PDFs in memory with PyMuPDF, so the repo has no binary fixtures.
+The tests build their PDFs in memory with PyMuPDF, so the repo has no binary fixtures. Database tests truncate every table before each test, so they refuse to run unless `TEST_DATABASE_URL` names a database ending in `_test`; they skip (with the reason) when it is unset or unreachable.
 
 ## API
 
@@ -186,6 +197,40 @@ Model identity (name, source, verified revision, fingerprint, dimension, limits,
 - **The gate bounds inference only.** Upload parsing, PDF extraction and chunking run before it, in parallel threadpool threads, and are not limited by it. In particular two concurrent `/documents/embed` uploads still reach PyMuPDF concurrently, the same exposure as `/documents/chunk` today (the PyMuPDF concurrency fix remains deferred; use sequential uploads in development).
 - The model's own internal lock remains as a second line of defence.
 
+## Persistence
+
+### `POST /documents/ingest`
+
+Same upload and `target_tokens` / `max_tokens` / `overlap_tokens` parameters as `/documents/embed`. Runs the identical extract → token-chunk → embed pipeline, then stores the document and all of its chunks (text, token count, pages, segments, headings, 384-float vector) in **one transaction**. The response is the stored document without vectors:
+
+```json
+{"document_id": "160731ac-…", "created": true, "note": null, "sha256": "cb9b44af…", "filename": "lending_policy.pdf",
+ "byte_size": 2759, "page_count": 2, "chunk_count": 3,
+ "config": {"target_tokens": 400, "max_tokens": 480, "overlap_tokens": 50},
+ "model": {"name": "BAAI/bge-small-en-v1.5", "revision": "5c38ec7c…", "fingerprint": "e854dc44…", "dimension": 384},
+ "skipped_pages": [], "ocr_flagged_pages": [], "created_at": "2026-12-06T11:13:43Z"}
+```
+
+**Duplicates.** The SHA-256 of the uploaded bytes is `UNIQUE` in `documents`. Before any extraction or inference the service looks the hash up; if the PDF is already stored it answers `200` with `created: false`, the stored document (stored config and model, not the requested ones) and a `note` that says the existing document was returned unchanged and whether the requested chunking config or the loaded model differ from the stored ones. Detection is byte-exact: the same content re-saved with a different PDF `/ID` or metadata is a new document. If two uploads of the same file race past the pre-check, the loser's `INSERT` hits the constraint, its transaction rolls back, and it returns the winner's row with `created: false` (the duplicate computation is discarded). Only that constraint is treated as a duplicate; any other database error is a 5xx.
+
+**Connections.** A pooled connection (`psycopg_pool`, 1–4 connections) is borrowed twice per ingest and for milliseconds each time: once for the hash lookup, once for the write transaction, which starts only after embedding has finished. Nothing is held during extraction, chunking or inference.
+
+### `GET /documents`, `GET /documents/{document_id}`
+
+List stored documents newest first (`limit` ≤ 200, `offset`), or one document with its chunks in order; `?include_embeddings=true` adds each chunk's vector. Unknown id → `404 document_not_found`.
+
+### Schema (`db/migrations/0001_initial.sql`)
+
+`documents(id UUID, sha256 UNIQUE, filename, byte_size, page_count, chunk_count, chunking JSONB, skipped_pages JSONB, ocr_flagged_pages INTEGER[], model_name, model_revision, model_fingerprint, embedding_dimension, created_at)` and `document_chunks(id UUID, document_id → documents ON DELETE CASCADE, chunk_index, text, token_count, page_start, page_end, segments JSONB, headings JSONB, embedding VECTOR(384), UNIQUE(document_id, chunk_index))`. Model identity is stored per document: all of a document's chunks were embedded in one pass by one model, and later retrieval filters by `model_fingerprint` so vectors from different models are never compared. No ANN index yet (exact search only); `schema_migrations` records applied versions and the app refuses to start on a version mismatch.
+
+### Database errors
+
+| Status | `code` | When |
+|---|---|---|
+| 503 | `database_unavailable` | No database configured, pool exhausted, or a connection failed. `Retry-After: 1`. The response never includes connection details. |
+| 500 | `database_error` | Any other database failure; detail stays server-side. |
+| 404 | `document_not_found` | Unknown document id. |
+
 ## Embeddings (library)
 
 `app/embedding.py` runs [BAAI/bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) locally on the CPU and returns 384-dimensional `float32` unit vectors.
@@ -246,12 +291,19 @@ app/
   tokenization.py  model tokenizer: exact token counts and offsets (no torch)
   embedding.py   local embedding model: identity, limits, inference, output checks
   inference.py   InferenceGate: one forward pass at a time, bounded waiting line, timeout
+  db.py          DATABASE_URL/.env loading, connection pool, startup schema check, `python -m app.db migrate`
+  repository.py  plain-SQL reads/writes for documents and chunks (one transaction per ingest)
   schemas.py     Pydantic request/response models
-  api.py         /documents/extract, /documents/chunk, /documents/embed, /embeddings/query, /embeddings/model
-  main.py        app factory (lifespan loads the model once) + `app` entrypoint
+  api.py         /documents/{extract,chunk,embed,ingest}, GET /documents[/{id}], /embeddings/query, /embeddings/model
+  main.py        app factory (lifespan loads the model once, opens the pool) + `app` entrypoint
+db/migrations/   numbered SQL migrations (0001_initial.sql)
+docker-compose.yml, docker/initdb/   local pgvector/pgvector:pg17 on 127.0.0.1:5432; creates credence + credence_test
+.env.example     template for the git-ignored .env (password, DATABASE_URL, TEST_DATABASE_URL)
 tests/
   pdf_builders.py  in-memory PDF builders
-  conftest.py      TestClient fixture
+  conftest.py      TestClient fixture (no DB) and the db fixtures (migrated, truncated *_test database)
+  test_persistence.py          ingest, duplicates (sequential + raced), rollback, round-trip, inspection (pytest -m db)
+  test_persistence_offline.py  503 without a DB, fail-fast startup, .env loading, migration numbering
   test_extract.py         extraction endpoint tests
   test_chunking.py        chunking unit tests
   test_chunk_endpoint.py  chunk endpoint + /extract contract tests

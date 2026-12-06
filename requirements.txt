@@ -13,3 +13,9 @@ torch==2.15.0
 huggingface-hub==2.5.0
 safetensors==0.8.0
 numpy==2.5.5
+
+# Persistence (Phase 4). Plain SQL through psycopg 3; pgvector adds the
+# `vector` type adapter so numpy arrays map to VECTOR(384) columns.
+psycopg[binary]==3.3.9
+psycopg-pool==3.3.3
+pgvector==0.5.1

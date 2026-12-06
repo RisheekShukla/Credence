@@ -91,14 +91,35 @@ async def _handle_embedding_error(_: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(status_code=status, content=error_payload(code, message), headers=headers)
 
 
+async def _handle_database_error(_: Request, exc: Exception) -> JSONResponse:
+    # DatabaseUnavailableError is 503 (retry later); anything else is an
+    # internal failure whose detail must not leak to the client.
+    status = getattr(exc, "status_code", 500)
+    code = getattr(exc, "code", "database_error")
+    if status == 503:
+        return JSONResponse(
+            status_code=503,
+            content=error_payload(code, "Database unavailable."),
+            headers={"Retry-After": "1"},
+        )
+    return JSONResponse(status_code=status, content=error_payload(code, "Internal database error."))
+
+
 def register_exception_handlers(app: FastAPI) -> None:
+    from app.db import DatabaseError  # local: keeps app.errors import-light
     from app.embedding import EmbeddingError  # local: keeps app.errors free of numpy
 
     app.add_exception_handler(IngestionError, _handle_ingestion_error)
     app.add_exception_handler(RequestBodyTooLargeError, _handle_body_too_large)
     app.add_exception_handler(EmbeddingError, _handle_embedding_error)
+    app.add_exception_handler(DatabaseError, _handle_database_error)
 
 
 class InvalidChunkingConfigError(IngestionError, ValueError):
     status_code = 422
     code = "invalid_chunking_config"
+
+
+class DocumentNotFoundError(IngestionError):
+    status_code = 404
+    code = "document_not_found"

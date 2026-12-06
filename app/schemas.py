@@ -1,6 +1,8 @@
 """API request and response models."""
 
+from datetime import datetime
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -197,3 +199,63 @@ class ModelInfoResponse(BaseModel):
     model: ModelIdentityModel
     limits: LimitsModel
     inference: InferenceStatsModel
+
+
+# --- Persistence ------------------------------------------------------------------------
+
+
+class StoredModelModel(BaseModel):
+    """The model that produced a stored document's vectors (its vector space)."""
+
+    name: str
+    revision: str | None
+    fingerprint: str
+    dimension: int
+
+
+class StoredDocumentModel(BaseModel):
+    document_id: UUID
+    sha256: str = Field(description="SHA-256 of the uploaded PDF bytes; UNIQUE per document.")
+    filename: str | None
+    byte_size: int
+    page_count: int
+    chunk_count: int
+    config: TokenChunkingConfigModel
+    model: StoredModelModel
+    skipped_pages: list[SkippedPageModel]
+    ocr_flagged_pages: list[int]
+    created_at: datetime
+
+
+class IngestResponse(StoredDocumentModel):
+    created: bool = Field(description="False when an identical PDF was already stored.")
+    note: str | None = Field(
+        default=None,
+        description="Set for duplicates: the existing document is returned unchanged, "
+        "and whether the requested chunking config / model matched the stored ones.",
+    )
+
+
+class StoredChunkModel(BaseModel):
+    chunk_id: UUID
+    index: int
+    text: str
+    page_start: int
+    page_end: int
+    segments: list[SegmentModel]
+    heuristic_headings: list[HeadingRefModel]
+    token_count: int
+    embedding: list[float] | None = Field(
+        default=None, description="Only with ?include_embeddings=true."
+    )
+
+
+class DocumentDetailResponse(StoredDocumentModel):
+    chunks: list[StoredChunkModel]
+
+
+class DocumentListResponse(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    documents: list[StoredDocumentModel]

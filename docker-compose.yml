@@ -1,0 +1,22 @@
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    container_name: credence-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-credence}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (copy .env.example)}
+      POSTGRES_DB: credence
+    ports:
+      # Bound to loopback only: nothing on the LAN can reach the database.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - credence-pgdata:/var/lib/postgresql/data
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-credence} -d credence"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  credence-pgdata:

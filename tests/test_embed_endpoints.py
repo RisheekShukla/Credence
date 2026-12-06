@@ -141,14 +141,16 @@ def test_startup_fails_fast_when_the_model_cannot_load() -> None:
         raise ModelLoadError("no model files")
 
     with pytest.raises(ModelLoadError):
-        with TestClient(create_app(model_loader=loader)):
+        with TestClient(create_app(model_loader=loader, database=None)):
             pass
 
 
 def slow_app(max_waiting: int, delay: float):
     model, backend = fake_model(max_tokens=512)
     backend.forward_delay = delay
-    app = create_app(model_loader=lambda: model, inference_gate=InferenceGate(max_waiting, wait_timeout=5))
+    app = create_app(
+        model_loader=lambda: model, inference_gate=InferenceGate(max_waiting, wait_timeout=5), database=None
+    )
     return app, backend
 
 
