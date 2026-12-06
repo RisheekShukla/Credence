@@ -16,31 +16,51 @@ from app.config import (
     INFERENCE_WAIT_TIMEOUT_SECONDS,
     MAX_REQUEST_BYTES,
 )
+from app.db import Database, database_url
 from app.embedding import EmbeddingModel
 from app.errors import register_exception_handlers
 from app.inference import InferenceGate
 from app.limits import BodySizeLimitMiddleware
 
+FROM_ENV = object()
+"""Sentinel: read DATABASE_URL at startup (the normal case)."""
+
 
 def create_app(
     model_loader: Callable[[], EmbeddingModel] = EmbeddingModel.load,
     inference_gate: InferenceGate | None = None,
+    database: str | None | object = FROM_ENV,
 ) -> FastAPI:
     """`model_loader` runs once at startup (lifespan). It is a parameter so tests
-    can supply an in-memory fake instead of loading torch and the real model."""
+    can supply an in-memory fake instead of loading torch and the real model.
+
+    `database`: a connection URL, or FROM_ENV (default) to read DATABASE_URL at
+    startup and fail fast when it is missing or unreachable. Tests of the
+    stateless endpoints pass None: the app then starts without a pool and the
+    persistence routes answer 503 database_unavailable."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        # Fail fast: if the model cannot be loaded or verified, the exception
-        # propagates and the server does not start. A half-working service
-        # would hide a misconfiguration.
+        # Fail fast: if the model cannot be loaded or verified, or the database
+        # is unreachable / unmigrated, the exception propagates and the server
+        # does not start. A half-working service would hide a misconfiguration.
         app.state.embedder = model_loader()
         app.state.gate = inference_gate or InferenceGate(
             INFERENCE_MAX_WAITING, INFERENCE_WAIT_TIMEOUT_SECONDS
         )
-        yield
+        url = database_url() if database is FROM_ENV else database
+        app.state.db = None
+        if url is not None:
+            db = Database(str(url))
+            db.open()  # connects, checks pgvector + schema version
+            app.state.db = db
+        try:
+            yield
+        finally:
+            if app.state.db is not None:
+                app.state.db.close()
 
-    app = FastAPI(title="Credence Document Service", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="Credence Document Service", version="0.3.0", lifespan=lifespan)
     app.add_middleware(BodySizeLimitMiddleware, max_body_bytes=MAX_REQUEST_BYTES)
     register_exception_handlers(app)
     app.include_router(router)

@@ -1,13 +1,13 @@
 """HTTP routes."""
 
+import hashlib
+import uuid
 from dataclasses import asdict
-from typing import Annotated
+from typing import Annotated, Literal
 
 import numpy as np
-from fastapi import APIRouter, File, Query, Request, UploadFile
+from fastapi import APIRouter, File, Path, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-
-from typing import Literal
 
 from app.chunking import (
     Chunk,
@@ -24,8 +24,10 @@ from app.config import (
     DEFAULT_CHUNK_OVERLAP_CHARS,
     DEFAULT_CHUNK_OVERLAP_TOKENS,
     DEFAULT_CHUNK_TARGET_TOKENS,
+    DOCUMENT_LIST_MAX_LIMIT,
     MAX_UPLOAD_BYTES,
 )
+from app.db import Database, DatabaseUnavailableError
 from app.embedding import (
     EmbeddingModel,
     EmbeddingOutputError,
@@ -33,19 +35,36 @@ from app.embedding import (
     TokenizerParityError,
     shared_tokenizer,
 )
+from app.errors import DocumentNotFoundError
 from app.extraction import PageText, extract_pages, extract_pages_with_layout
 from app.inference import InferenceGate
+from app.repository import (
+    ChunkRecord,
+    DocumentRecord,
+    DuplicateDocumentError,
+    NewChunk,
+    NewDocument,
+    count_documents,
+    find_document_by_sha,
+    get_document,
+    insert_document_with_chunks,
+    list_chunks,
+    list_documents,
+)
 from app.schemas import (
     ChunkingConfigModel,
     ChunkingDefaultsModel,
     ChunkingResponse,
     ChunkModel,
+    DocumentDetailResponse,
+    DocumentListResponse,
     EmbeddedChunkModel,
     EmbedDocumentResponse,
     ErrorResponse,
     ExtractionResponse,
     HeadingRefModel,
     InferenceStatsModel,
+    IngestResponse,
     LimitsModel,
     ModelIdentityModel,
     ModelInfoResponse,
@@ -57,6 +76,9 @@ from app.schemas import (
     SeparatorSegmentModel,
     SkippedPageModel,
     SourceSegmentModel,
+    StoredChunkModel,
+    StoredDocumentModel,
+    StoredModelModel,
     TokenChunkingConfigModel,
 )
 from app.upload import (
@@ -74,6 +96,15 @@ _EMBED_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
     **_ERROR_RESPONSES,
     500: {"model": ErrorResponse, "description": "Internal embedding invariant violated."},
     503: {"model": ErrorResponse, "description": "Inference slot busy (queue full or wait timed out)."},
+}
+_INGEST_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
+    **_EMBED_ERROR_RESPONSES,
+    500: {"model": ErrorResponse, "description": "Internal embedding or database error."},
+    503: {"model": ErrorResponse, "description": "Inference slot busy, or database unavailable."},
+}
+_DB_READ_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
+    404: {"model": ErrorResponse},
+    503: {"model": ErrorResponse, "description": "Database unavailable."},
 }
 
 PdfUpload = Annotated[UploadFile, File(description="A single PDF file, max 10 MB.")]
@@ -340,3 +371,183 @@ async def model_info(request: Request) -> ModelInfoResponse:
             **gate.stats,
         ),
     )
+
+
+# --- Persistence ------------------------------------------------------------------------
+# The pool lives on app.state.db (opened in the lifespan). A connection is
+# borrowed twice per ingest, each time briefly: once for the sha256 pre-check
+# and once for the final write transaction. Nothing is held during
+# extraction, chunking or inference.
+
+
+def _database(request: Request) -> Database:
+    db = request.app.state.db
+    if db is None:
+        raise DatabaseUnavailableError("no database configured")
+    return db
+
+
+def _stored_document(record: DocumentRecord) -> dict:
+    return dict(
+        document_id=record.id,
+        sha256=record.sha256,
+        filename=record.filename,
+        byte_size=record.byte_size,
+        page_count=record.page_count,
+        chunk_count=record.chunk_count,
+        config=TokenChunkingConfigModel(**record.chunking),
+        model=StoredModelModel(
+            name=record.model_name,
+            revision=record.model_revision,
+            fingerprint=record.model_fingerprint,
+            dimension=record.embedding_dimension,
+        ),
+        skipped_pages=[SkippedPageModel(**p) for p in record.skipped_pages],
+        ocr_flagged_pages=list(record.ocr_flagged_pages),
+        created_at=record.created_at,
+    )
+
+
+def _stored_chunk(record: ChunkRecord) -> StoredChunkModel:
+    return StoredChunkModel(
+        chunk_id=record.id,
+        index=record.chunk_index,
+        text=record.text,
+        page_start=record.page_start,
+        page_end=record.page_end,
+        segments=record.segments,
+        heuristic_headings=record.headings,
+        token_count=record.token_count,
+        embedding=None if record.embedding is None else record.embedding.tolist(),
+    )
+
+
+def _duplicate_note(existing: DocumentRecord, config: TokenChunkingConfig, model: EmbeddingModel) -> str:
+    parts = ["Existing document returned unchanged."]
+    if existing.chunking != asdict(config):
+        stored = TokenChunkingConfigModel(**existing.chunking).model_dump()  # stable key order (JSONB reorders)
+        parts.append(f"Requested chunking config {asdict(config)} differs from the stored one {stored}.")
+    if existing.model_fingerprint != model.identity.fingerprint:
+        parts.append(
+            f"The loaded model (fingerprint {model.identity.fingerprint[:12]}...) differs from the "
+            f"one that embedded the stored document ({existing.model_fingerprint[:12]}...)."
+        )
+    return " ".join(parts)
+
+
+@router.post(
+    "/documents/ingest",
+    response_model=IngestResponse,
+    responses=_INGEST_ERROR_RESPONSES,
+)
+async def ingest_document(
+    request: Request,
+    file: PdfUpload,
+    target_tokens: Annotated[int, Query(description="Preferred chunk size (a target, not a minimum).")] = DEFAULT_CHUNK_TARGET_TOKENS,
+    max_tokens: Annotated[int, Query(description="Ceiling per chunk, special tokens included.")] = DEFAULT_CHUNK_MAX_TOKENS,
+    overlap_tokens: Annotated[int, Query(description="Tokens repeated from the previous chunk.")] = DEFAULT_CHUNK_OVERLAP_TOKENS,
+) -> IngestResponse:
+    """Extract, chunk, embed (exactly as /documents/embed) and store the document
+    with all its chunks in one transaction. An identical PDF (same SHA-256) is
+    not reprocessed: the stored document is returned with created=false."""
+    config = TokenChunkingConfig(target_tokens, max_tokens, overlap_tokens)
+    data = await _read_pdf_upload(file)
+    db, model, gate = _database(request), _embedder(request), _gate(request)
+    sha256 = hashlib.sha256(data).hexdigest()
+
+    existing = await run_in_threadpool(_find_existing, db, sha256)
+    if existing is not None:  # cheap exit before any extraction or inference
+        return IngestResponse(**_stored_document(existing), created=False, note=_duplicate_note(existing, config, model))
+
+    pages, result, embedded = await run_in_threadpool(_extract_chunk_embed, data, config, model, gate)
+
+    new_document = NewDocument(
+        sha256=sha256,
+        filename=file.filename,
+        byte_size=len(data),
+        page_count=len(pages),
+        chunking=asdict(config),
+        skipped_pages=[asdict(p) for p in result.skipped_pages],
+        ocr_flagged_pages=list(result.ocr_flagged_pages),
+        model_name=model.identity.name,
+        model_revision=model.identity.revision,
+        model_fingerprint=model.identity.fingerprint,
+        embedding_dimension=model.identity.dimension,
+    )
+    new_chunks = [
+        NewChunk(
+            chunk_index=chunk.index,
+            text=chunk.text,
+            token_count=chunk.token_count,
+            page_start=chunk.page_start,
+            page_end=chunk.page_end,
+            segments=[s.model_dump() for s in _chunk_fields(chunk)["segments"]],
+            headings=[asdict(h) for h in chunk.heuristic_headings],
+            embedding=embedded.vectors[i],
+        )
+        for i, chunk in enumerate(result.chunks)
+    ]
+    record, created = await run_in_threadpool(_persist, db, new_document, new_chunks)
+    note = None if created else _duplicate_note(record, config, model)
+    return IngestResponse(**_stored_document(record), created=created, note=note)
+
+
+def _find_existing(db: Database, sha256: str) -> DocumentRecord | None:
+    with db.connection() as conn:
+        return find_document_by_sha(conn, sha256)
+
+
+def _persist(db: Database, document: NewDocument, chunks: list[NewChunk]) -> tuple[DocumentRecord, bool]:
+    """Worker-thread body: one short write transaction. If a concurrent upload
+    of the same PDF won the race, the UNIQUE(sha256) violation is caught and the
+    winner's row is returned instead (our computation is simply discarded)."""
+    with db.connection() as conn:
+        try:
+            return insert_document_with_chunks(conn, document, chunks), True
+        except DuplicateDocumentError:
+            existing = find_document_by_sha(conn, document.sha256)
+            if existing is None:  # pragma: no cover - winner deleted in between
+                raise
+            return existing, False
+
+
+@router.get("/documents", response_model=DocumentListResponse, responses=_DB_READ_ERROR_RESPONSES)
+async def documents_list(
+    request: Request,
+    limit: Annotated[int, Query(ge=1, le=DOCUMENT_LIST_MAX_LIMIT)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> DocumentListResponse:
+    """Stored documents, newest first (no chunks)."""
+    db = _database(request)
+
+    def read() -> tuple[int, list[DocumentRecord]]:
+        with db.connection() as conn:
+            return count_documents(conn), list_documents(conn, limit, offset)
+
+    total, records = await run_in_threadpool(read)
+    return DocumentListResponse(
+        total=total, limit=limit, offset=offset,
+        documents=[StoredDocumentModel(**_stored_document(r)) for r in records],
+    )
+
+
+@router.get("/documents/{document_id}", response_model=DocumentDetailResponse, responses=_DB_READ_ERROR_RESPONSES)
+async def document_detail(
+    request: Request,
+    document_id: Annotated[uuid.UUID, Path()],
+    include_embeddings: Annotated[bool, Query(description="Also return each chunk's 384-float vector.")] = False,
+) -> DocumentDetailResponse:
+    """One stored document with its chunks in order."""
+    db = _database(request)
+
+    def read() -> tuple[DocumentRecord | None, list[ChunkRecord]]:
+        with db.connection() as conn:
+            record = get_document(conn, document_id)
+            if record is None:
+                return None, []
+            return record, list_chunks(conn, document_id, include_embeddings)
+
+    record, chunks = await run_in_threadpool(read)
+    if record is None:
+        raise DocumentNotFoundError(f"No document with id {document_id}.")
+    return DocumentDetailResponse(**_stored_document(record), chunks=[_stored_chunk(c) for c in chunks])

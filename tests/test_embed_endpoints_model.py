@@ -17,7 +17,7 @@ pytestmark = pytest.mark.model
 
 @pytest.fixture(scope="module")
 def client():
-    with TestClient(create_app()) as c:  # real EmbeddingModel.load via lifespan
+    with TestClient(create_app(database=None)) as c:  # real EmbeddingModel.load via lifespan
         yield c
 
 

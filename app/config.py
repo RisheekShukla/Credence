@@ -119,3 +119,23 @@ INFERENCE_WAIT_TIMEOUT_SECONDS: Final[float] = 30.0
 QUERY_MAX_CHARS: Final[int] = 10_000
 """Request-body cap for /embeddings/query, so we never tokenize a huge string.
 The real limit is EMBEDDING_MAX_TOKENS, enforced after tokenizing."""
+
+# --- Database (Phase 4: PostgreSQL + pgvector persistence) ------------------------------
+DATABASE_URL_ENV: Final[str] = "DATABASE_URL"
+"""libpq connection URL, e.g. postgresql://user:pass@127.0.0.1:5432/credence.
+Read from the environment, then from a .env file in the project root."""
+
+DOTENV_FILENAME: Final[str] = ".env"
+
+DB_POOL_MIN_SIZE: Final[int] = 1
+DB_POOL_MAX_SIZE: Final[int] = 4
+"""Small on purpose: one Uvicorn worker, requests are dominated by inference,
+and a connection is only borrowed for the short pre-check and the final write."""
+
+DB_CONNECT_TIMEOUT_SECONDS: Final[float] = 10.0
+"""Startup: how long to wait for the first connection before failing fast."""
+
+DB_POOL_WAIT_TIMEOUT_SECONDS: Final[float] = 5.0
+"""Per request: how long to wait for a free pooled connection before 503."""
+
+DOCUMENT_LIST_MAX_LIMIT: Final[int] = 200
