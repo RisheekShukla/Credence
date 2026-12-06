@@ -62,7 +62,7 @@ The owner uses ChatGPT as an architectural reviewer. End every **significant pro
 
 ## Current state (as of the baseline commit)
 
-FastAPI service with `POST /documents/extract` and `POST /documents/chunk`; PyMuPDF extraction; structure-aware, source-traceable chunking with runtime invariants (`verify_chunks`), sized by characters (default) or by embedding-model tokens (`chunk_by=tokens`: target 400 / max 480 / overlap 50, full recount of every chunk); a local embedding module (BAAI/bge-small-en-v1.5, pinned revision, CPU) and exact tokenizer. The tokenizer is used by the API (`shared_tokenizer()`); **embedding itself is not yet exposed**. No storage, retrieval, LLM or OCR yet.
+FastAPI service: `POST /documents/extract`, `POST /documents/chunk` (chars default, `chunk_by=tokens` opt-in), `POST /documents/embed` (token-chunk + embed), `POST /embeddings/query`, `GET /embeddings/model`. PyMuPDF extraction; structure-aware, source-traceable chunking with runtime invariants (`verify_chunks`), by characters or by model tokens (target 400 / max 480 / overlap 50, full recount of every chunk). Local BAAI/bge-small-en-v1.5 (pinned revision, CPU), loaded once in the FastAPI lifespan (fail-fast), inference serialized by `app/inference.py: InferenceGate` (1 active, 8 waiting, 30 s timeout, acquire/release inside the worker thread so cancellation can't free a busy slot; the gate bounds inference only, not extraction/chunking). Single Uvicorn worker. No storage, retrieval, LLM or OCR yet.
 
 Layout: `app/` (config, errors, limits, upload, extraction, chunking, tokenization, embedding, schemas, api, main), `tests/`, `scripts/`, `benchmarks/`. See `README.md`.
 
@@ -74,7 +74,7 @@ Layout: `app/` (config, errors, limits, upload, extraction, chunking, tokenizati
 uvicorn app.main:app --reload
 ```
 
-Baseline: 79 default + 23 real-model tests passing.
+After Phase 3C: 133 default + 33 real-model tests passing. The default `client` fixture (tests/conftest.py) injects an in-memory fake model (`tests/fake_embedding.py`, 8-dim, 512-token limit) through `create_app(model_loader=...)`; real-model tests build `create_app()` themselves.
 
 ## Approved decisions
 
@@ -85,8 +85,8 @@ Baseline: 79 default + 23 real-model tests passing.
 
 ## Roadmap
 
-1. Complete ingestion + embedding generation
-2. PostgreSQL + pgvector persistence
+1. ~~Complete ingestion + embedding generation~~ (done: Phase 3C)
+2. PostgreSQL + pgvector persistence (next; introduces persistent document/chunk IDs)
 3. Semantic retrieval
 4. Grounded LLM answers with citations
 5. Hybrid search, reranking, retrieval evaluation

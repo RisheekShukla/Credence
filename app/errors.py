@@ -81,9 +81,14 @@ async def _handle_embedding_error(_: Request, exc: Exception) -> JSONResponse:
     status = getattr(exc, "status_code", 500)
     code = getattr(exc, "code", "embedding_error")
     message = getattr(exc, "message", str(exc))
-    if status >= 500:  # never leak internal detail
-        message = "Internal embedding error." if status == 500 else "Embedding model unavailable."
-    return JSONResponse(status_code=status, content=error_payload(code, message))
+    headers = None
+    if status == 503:
+        headers = {"Retry-After": "1"}  # busy or starting up: worth retrying soon
+        if code == "embedding_model_unavailable":
+            message = "Embedding model unavailable."
+    elif status >= 500:  # never leak internal detail
+        message = "Internal embedding error."
+    return JSONResponse(status_code=status, content=error_payload(code, message), headers=headers)
 
 
 def register_exception_handlers(app: FastAPI) -> None:

@@ -1,8 +1,10 @@
-"""API response models."""
+"""API request and response models."""
 
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
+
+from app.config import QUERY_MAX_CHARS
 
 
 class PageResult(BaseModel):
@@ -112,3 +114,86 @@ class ChunkingResponse(BaseModel):
     ocr_flagged_pages: list[int] = Field(
         description="Pages that were chunked but flagged needs_ocr."
     )
+
+
+# --- Embeddings -----------------------------------------------------------------------
+
+
+class ModelSummary(BaseModel):
+    """Enough to tell which model produced a vector; the full identity is at
+    GET /embeddings/model."""
+
+    name: str
+    revision: str | None = Field(description="Pinned commit, only when the file fingerprint proves it.")
+    revision_verified: bool
+    fingerprint: str
+    dimension: int
+
+
+class EmbeddedChunkModel(ChunkModel):
+    embedding: list[float] = Field(description="Unit-length float32 vector, full precision.")
+
+
+class EmbedDocumentResponse(BaseModel):
+    filename: str | None
+    page_count: int
+    config: TokenChunkingConfigModel
+    model: ModelSummary
+    chunks: list[EmbeddedChunkModel]
+    skipped_pages: list[SkippedPageModel]
+    ocr_flagged_pages: list[int]
+
+
+class QueryEmbeddingRequest(BaseModel):
+    query: str = Field(
+        max_length=QUERY_MAX_CHARS,
+        description="Search text. The retrieval instruction is added by the server.",
+    )
+
+
+class QueryEmbeddingResponse(BaseModel):
+    query: str
+    token_count: int = Field(description="Tokens the model received: instruction and special tokens included.")
+    model: ModelSummary
+    embedding: list[float]
+
+
+class ModelIdentityModel(BaseModel):
+    name: str
+    source: Literal["hub", "local_path"]
+    revision: str | None
+    revision_verified: bool
+    fingerprint: str
+    dimension: int
+    max_tokens: int
+    special_tokens_per_input: int
+    pooling: str
+    normalized: bool
+    query_instruction: str
+    library_versions: dict[str, str]
+
+
+class ChunkingDefaultsModel(BaseModel):
+    target_tokens: int
+    max_tokens: int
+    overlap_tokens: int
+
+
+class LimitsModel(BaseModel):
+    passage_content_budget: int = Field(description="Most tokens a passage may contribute (limit minus special tokens).")
+    query_content_budget: int = Field(description="Most tokens a query may contribute (limit minus special tokens and instruction).")
+    batch_size: int
+    chunking_defaults: ChunkingDefaultsModel
+
+
+class InferenceStatsModel(BaseModel):
+    max_waiting: int
+    wait_timeout_seconds: float
+    active: int = Field(description="Requests currently computing (0 or 1).")
+    waiting: int = Field(description="Requests currently waiting for the slot.")
+
+
+class ModelInfoResponse(BaseModel):
+    model: ModelIdentityModel
+    limits: LimitsModel
+    inference: InferenceStatsModel

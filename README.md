@@ -1,8 +1,8 @@
-# PDF Ingestion Service
+# Credence Document Service
 
-A small FastAPI service that pulls the selectable text out of an uploaded PDF, one page at a time, using PyMuPDF.
+The ingestion half of Credence, an intelligent loan-processing assistant (a learning project on fictional lending policies and synthetic documents). A FastAPI service that extracts text from PDFs with PyMuPDF, chunks it with full source traceability (by characters or by embedding-model tokens) and embeds the chunks with a local BAAI/bge-small-en-v1.5 model.
 
-Milestone 1 covers upload validation and text extraction, and Milestone 2 adds structure-aware chunking. Milestone 3 Phase 3A adds a local embedding model foundation (`app/embedding.py`), which the API does not use yet. The service has no OCR, storage, retrieval or LLM calls.
+Milestones so far: 1 upload validation and extraction; 2 structure-aware chunking; 3A local embedding model; 3B token-aware chunking; 3C embedding endpoints with a one-at-a-time inference gate. No OCR, storage, retrieval or LLM calls yet.
 
 ## Setup
 
@@ -24,8 +24,10 @@ pip install -r requirements.txt
 ## Run
 
 ```bash
-uvicorn app.main:app --reload
+uvicorn app.main:app --reload        # one worker: the model lives in this process
 ```
+
+Startup loads and verifies the embedding model (about 8 s cold, ~540 MB RSS, downloading ~134 MB on first ever run). If the model cannot be loaded or verified the server **does not start**: a half-working service would hide a misconfiguration.
 
 Interactive docs: http://127.0.0.1:8000/docs
 
@@ -136,7 +138,55 @@ If an internal bug ever breaks one of these, the request fails with 500 instead 
 
 A line counts as a heading only if its font is at least 1.2× the document's most common font size, it's at most 120 characters, and it contains a letter or digit. Headings are never inferred from text patterns. `heuristic_headings` may be wrong or incomplete, and is empty when nothing qualifies.
 
-## Embeddings (Phase 3A, not exposed by the API yet)
+### `POST /documents/embed`
+
+Same upload rules as `/documents/extract`, always token-chunked (`target_tokens`, `max_tokens`, `overlap_tokens` as above; `chunk_by` is not a parameter here). Extracts, chunks with the loaded model's own tokenizer, embeds every chunk and returns the chunks exactly as `/documents/chunk?chunk_by=tokens` would, each with an `embedding` (384 full-precision floats, unit length), plus a `model` block saying which model produced them:
+
+```json
+{
+  "filename": "policy.pdf", "page_count": 2,
+  "config": {"target_tokens": 400, "max_tokens": 480, "overlap_tokens": 50},
+  "model": {"name": "BAAI/bge-small-en-v1.5", "revision": "5c38ec7c…", "revision_verified": true,
+            "fingerprint": "e854dc44…", "dimension": 384},
+  "chunks": [{"chunk_id": "c0001", "index": 1, "text": "…", "token_count": 474, "page_start": 1, "page_end": 1,
+              "segments": [...], "heuristic_headings": [...], "embedding": [0.0213, -0.0871, "…382 more"]}],
+  "skipped_pages": [], "ocr_flagged_pages": []
+}
+```
+
+A PDF with no extractable text returns `200` with `chunks: []`. About 300 chunks make a ~1.2 MB response and take on the order of a minute on a laptop CPU; whole-document embedding is synchronous for now.
+
+### `POST /embeddings/query`
+
+JSON body `{"query": "..."}` (at most 10,000 characters). The server prepends the BGE retrieval instruction, so the returned `token_count` is the whole model input. Errors: `422 empty_query`, `422 query_too_long` (message gives the count and the 512 limit).
+
+```json
+{"query": "What income proof must a self-employed applicant provide?", "token_count": 21,
+ "model": {"name": "BAAI/bge-small-en-v1.5", "...": "..."}, "embedding": ["384 floats"]}
+```
+
+### `GET /embeddings/model`
+
+Model identity (name, source, verified revision, fingerprint, dimension, limits, pooling, instruction, library versions, no file paths), the two token budgets (`passage_content_budget` 510, `query_content_budget` 502), batch size, chunking defaults, and live inference counters (`active`, `waiting`).
+
+### Embedding errors
+
+| Status | `code` | When |
+|---|---|---|
+| 422 | `empty_query` / `query_too_long` | Bad query text |
+| 503 | `inference_queue_full` | 1 request computing and `INFERENCE_MAX_WAITING` (8) already waiting. `Retry-After: 1` |
+| 503 | `inference_queue_timeout` | Waited longer than `INFERENCE_WAIT_TIMEOUT_SECONDS` (30) for the slot |
+| 500 | `embedding_input_invariant_violated`, `tokenizer_parity_violation`, `embedding_output_invalid`, `embedding_inference_failed` | A bug, not bad input: a chunk over the limit, the model saw different tokens than we counted, wrong vector shape/norm, or torch failed. Details are logged server-side, not returned. |
+
+### Concurrency model
+
+- The model is loaded **once** in the FastAPI lifespan and shared; run **one Uvicorn worker**.
+- Inference runs in a worker thread, never on the event loop, through `app/inference.py: InferenceGate`: **exactly one** forward pass at a time, a bounded line of waiters, and a wait timeout. `max_waiting=0` still allows inference when the model is idle; it only forbids queueing.
+- Acquire, compute and release all happen **in the worker thread**. If a client disconnects and asyncio cancels the request, the thread still finishes and releases the slot itself, so a cancelled request can never free a slot that inference still holds. (Tested with real coroutine cancellation.)
+- **The gate bounds inference only.** Upload parsing, PDF extraction and chunking run before it, in parallel threadpool threads, and are not limited by it. In particular two concurrent `/documents/embed` uploads still reach PyMuPDF concurrently, the same exposure as `/documents/chunk` today (the PyMuPDF concurrency fix remains deferred; use sequential uploads in development).
+- The model's own internal lock remains as a second line of defence.
+
+## Embeddings (library)
 
 `app/embedding.py` runs [BAAI/bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) locally on the CPU and returns 384-dimensional `float32` unit vectors.
 
@@ -156,7 +206,7 @@ score = float(docs.vectors[0] @ query.vectors[0])  # vectors are unit length, so
 
 - **Model identity.** The model is pinned to commit `5c38ec7c…`. Only the 10 files it needs are downloaded, and a SHA-256 fingerprint of them is checked on every load. Each file's hash was checked against Hugging Face's published metadata for that commit. A local directory (`EMBEDDING_MODEL_PATH`) is reported as that revision only when its fingerprint matches; otherwise `revision` is `null`. `trust_remote_code` is always off.
 - **Inputs are never truncated.** The hard limit is 512 tokens per input, counting `[CLS]` and `[SEP]` and, for queries, the 8-token instruction `Represent this sentence for searching relevant passages: `. Passages get no instruction. Over-limit input is rejected before inference. The library would otherwise cut it to 512 tokens without warning. For each batch, the real input length the model receives is compared with our own count, and any mismatch is an error.
-- **Errors carry HTTP codes for Phase 3C.** An oversized or empty query maps to 422. An oversized or empty passage means the chunker broke its own rule, so it maps to 500.
+- **Errors carry HTTP codes.** An oversized or empty query maps to 422. An oversized or empty passage means the chunker broke its own rule, so it maps to 500.
 - **Same tokenizer, separate instance.** `app/tokenization.py` loads the model's own `tokenizer.json` without torch; token-aware chunking uses it through `shared_tokenizer()`. On load, its full pipeline configuration and token IDs for a set of test strings must match the model's own preprocessing, or the model refuses to start.
 - **Two budgets.** `ModelTokenizer.content_budget` (510) is the most tokens a *passage* may contribute. Queries get the instruction prepended, which costs 8 tokens, so `EmbeddingModel.query_content_budget` is 502. The enforced limit is the same 512 total in both cases.
 - **Output checks.** Every result is checked for shape `(n, 384)`, `float32`, finite values and unit length. Inference calls are serialized by a lock.
@@ -195,9 +245,10 @@ app/
   chunking.py    structure-aware chunking (by chars or by model tokens) + invariant verification (pure)
   tokenization.py  model tokenizer: exact token counts and offsets (no torch)
   embedding.py   local embedding model: identity, limits, inference, output checks
-  schemas.py     Pydantic response models
-  api.py         POST /documents/extract, POST /documents/chunk
-  main.py        app factory + `app` entrypoint
+  inference.py   InferenceGate: one forward pass at a time, bounded waiting line, timeout
+  schemas.py     Pydantic request/response models
+  api.py         /documents/extract, /documents/chunk, /documents/embed, /embeddings/query, /embeddings/model
+  main.py        app factory (lifespan loads the model once) + `app` entrypoint
 tests/
   pdf_builders.py  in-memory PDF builders
   conftest.py      TestClient fixture
@@ -206,6 +257,9 @@ tests/
   test_chunk_endpoint.py  chunk endpoint + /extract contract tests
   test_chunking_tokens.py        token-aware chunking on the fake tokenizer, + endpoint
   test_chunking_tokens_model.py  token-aware chunking with the real tokenizer/model (pytest -m model)
+  test_inference_gate.py         gate: one active, eight waiting, timeout, exception safety
+  test_embed_endpoints.py        embedding endpoints on the fake model, lifespan, concurrency, cancellation
+  test_embed_endpoints_model.py  embedding endpoints with the real model (pytest -m model)
   fake_embedding.py       tiny in-memory tokenizer + fake model backend
   test_tokenization.py    tokenizer counting, offsets, lowercasing rule
   test_embedding_unit.py  limits, errors, batching, locking, identity (fake backend)
