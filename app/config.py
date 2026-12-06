@@ -108,3 +108,14 @@ EMBEDDING_TORCH_THREADS: Final[int | None] = None
 """None keeps torch's default. Process-global; set from benchmark results."""
 
 EMBEDDING_NORM_TOLERANCE: Final[float] = 1e-3
+
+# --- Embedding API (Phase 3C) --------------------------------------------------------
+INFERENCE_MAX_WAITING: Final[int] = 8
+"""Requests allowed to wait for the single inference slot; more are rejected (503)."""
+
+INFERENCE_WAIT_TIMEOUT_SECONDS: Final[float] = 30.0
+"""Longest a request waits for the slot before giving up (503)."""
+
+QUERY_MAX_CHARS: Final[int] = 10_000
+"""Request-body cap for /embeddings/query, so we never tokenize a huge string.
+The real limit is EMBEDDING_MAX_TOKENS, enforced after tokenizing."""
