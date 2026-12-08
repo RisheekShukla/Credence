@@ -123,3 +123,10 @@ class InvalidChunkingConfigError(IngestionError, ValueError):
 class DocumentNotFoundError(IngestionError):
     status_code = 404
     code = "document_not_found"
+
+
+class UnknownDocumentIdsError(IngestionError):
+    """A search filter named document ids that do not exist."""
+
+    status_code = 422
+    code = "unknown_document_ids"

@@ -1,0 +1,32 @@
+# Credence Lending Policy Manual, Part 3: Interest Rate and Fee Schedule
+
+## 3.1 Base Rate and Risk Premium Tiers
+
+Personal loan pricing is the base rate plus a risk premium determined by the credit score band from Part 1. The base rate is reviewed quarterly and published internally; the premiums below are fixed for the life of the loan.
+
+| Band | Risk premium | Indicative annual rate |
+| A | 0.00 percent | 10.50 percent |
+| B | 1.75 percent | 12.25 percent |
+| C | 3.50 percent | 14.00 percent |
+
+Band D applicants are not priced because they are not eligible under section 1.3.
+
+## 3.2 Processing Fee
+
+A processing fee of 1.5 percent of the sanctioned amount, subject to a minimum of Rs 2,500 and a maximum of Rs 25,000, is deducted from the disbursement. The processing fee is not refundable once the loan is disbursed, but is fully refunded if Credence declines the application after collecting it.
+
+## 3.3 Late Payment Charges
+
+An instalment unpaid for more than 5 calendar days after its due date attracts a late payment charge of 2 percent of the overdue instalment, subject to a minimum of Rs 500. Late payment charges are not compounded and are not charged on previously levied charges.
+
+## 3.4 Prepayment and Foreclosure Rules
+
+Partial prepayment is permitted after 6 instalments have been paid, at no charge, up to 25 percent of the outstanding principal per financial year. Full foreclosure is permitted after 12 instalments, with a foreclosure charge of 3 percent of the outstanding principal, reduced to 1 percent after 36 instalments. Loans priced at a floating rate carry no foreclosure charge.
+
+## 3.5 Equated Monthly Instalment Calculation Method
+
+The equated monthly instalment is computed with the standard annuity formula on a monthly reducing balance, using the annual rate divided by 12. Instalments are rounded up to the nearest rupee and the final instalment is adjusted so that the loan closes exactly. The calculation is deterministic and is performed by the loan system, never estimated manually.
+
+## 3.6 Rate Change Notification for Floating Rate Loans
+
+For floating rate loans, a change in the base rate is applied from the next instalment date following a 30-day written notice. By default the tenure is kept constant and the instalment is recalculated; a borrower may instead elect to keep the instalment constant and extend the tenure, subject to the age limit in section 1.1.

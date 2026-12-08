@@ -1,0 +1,31 @@
+# Credence Lending Policy Manual, Part 5: Collateral and Loan-to-Value Policy
+
+## 5.1 Eligible Collateral Classes
+
+Credence accepts the following collateral for secured loans: residential property with a clear title, fixed deposits held with Credence, listed equity shares from the approved list, and gold ornaments of 18 carat or above. Commercial property, agricultural land, unlisted shares and vehicles older than 5 years are not accepted.
+
+## 5.2 Valuation Standards and Valuation Age
+
+Residential property must be valued by an empanelled valuer and the valuation report must be no older than 90 days at sanction. Listed shares are valued at the lower of the closing price on the sanction date and the 30-day average closing price. Gold is valued at the published daily rate for its purity less a 5 percent making-charge deduction. Fixed deposits are valued at principal only, excluding accrued interest.
+
+## 5.3 Maximum Loan-to-Value by Asset Class
+
+| Collateral class | Maximum loan-to-value |
+| Residential property | 75 percent |
+| Fixed deposit with Credence | 90 percent |
+| Approved listed shares | 50 percent |
+| Gold ornaments | 70 percent |
+
+The loan-to-value ratio is the sanctioned amount divided by the collateral value from section 5.2. Where several collateral items are offered, each is capped at its own ratio and the results are added.
+
+## 5.4 Margin Calls on Share-Backed Loans
+
+If the market value of pledged shares falls so that the loan-to-value exceeds 60 percent, the borrower is notified and must restore the ratio to 50 percent within 7 working days by prepaying or pledging additional approved shares. Failure to do so permits Credence to sell pledged shares after a further 3 working days' notice.
+
+## 5.5 Insurance of Collateral
+
+Residential property offered as collateral must be insured against fire and natural catastrophe for at least the sanctioned amount, with Credence named as loss payee, for the full tenure. Gold held in Credence custody is insured by Credence; shares and fixed deposits require no insurance.
+
+## 5.6 Release of Collateral on Closure
+
+Collateral is released within 15 working days of the loan closing in full, provided no other Credence facility is secured against the same asset. Title documents are returned to the borrower in person or to a nominated representative with a notarised authorisation.

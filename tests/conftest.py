@@ -54,6 +54,15 @@ def db_url() -> str:
     return url
 
 
+@pytest.fixture(scope="module")
+def db_url_module(db_url: str) -> str:
+    """Module-scoped: emptied once per module, for fixtures that ingest a
+    corpus once and share it across the module's tests."""
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        conn.execute("TRUNCATE documents CASCADE")
+    return db_url
+
+
 @pytest.fixture
 def db_conn(db_url: str) -> Iterator[psycopg.Connection]:
     """A plain connection to the migrated, emptied test database."""

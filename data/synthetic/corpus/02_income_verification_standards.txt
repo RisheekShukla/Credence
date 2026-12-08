@@ -1,0 +1,33 @@
+# Credence Lending Policy Manual, Part 2: Income Verification Standards
+
+## 2.1 Purpose and Scope of Income Verification
+
+This part defines which documents prove income, how far back they must reach, and how the verified monthly figure is calculated. It applies to every applicant, co-applicant and guarantor. Income that cannot be verified under this part is treated as zero for eligibility (Part 1) and for the debt burden ratio (Part 4).
+
+## 2.2 Salaried Income Documentation
+
+A salaried applicant must provide the three most recent monthly payslips, bank statements for the same three months showing the salary credits, and either the latest annual tax statement or an employment letter on company letterhead dated within 30 days. Net monthly income is the average of the three salary credits as seen in the bank statements, not the figure printed on the payslip.
+
+Variable components such as overtime, bonus and commission are included at 50 percent of their 12-month average, and only when they appear in at least 6 of the last 12 months.
+
+## 2.3 Self-Employed Income Documentation
+
+A self-employed applicant must provide audited financial statements for the last two completed financial years, income tax returns for the same two years with acknowledgement receipts, and 12 months of business bank statements. Verified monthly income is one twelfth of the lower of the two years' declared net profit after tax.
+
+Where the most recent year shows a decline of more than 25 percent against the previous year, the application is referred to a senior underwriter and the lower figure is reduced by a further 10 percent.
+
+## 2.4 Rental Income Treatment
+
+Rental income is counted at 70 percent of the amount shown in a registered lease agreement, and only when the last six months of rent credits are visible in the applicant's bank statements. Rent received in cash is not counted. The property must be owned by the applicant and the ownership document must be on file.
+
+## 2.5 Pension and Annuity Income
+
+Pension income is counted at 100 percent when evidenced by the pension sanction letter and six months of pension credits. Annuity income is counted at 100 percent for the remaining guaranteed term of the annuity; the loan tenure may not exceed that remaining term.
+
+## 2.6 Document Validity and Look-Back Periods
+
+Payslips and bank statements are valid for 60 days from their issue date. Tax returns are valid until the statutory due date of the next return. Audited statements must cover financial years ending no more than 18 months before the application date. Any document outside these periods must be refreshed before sanction.
+
+## 2.7 Red Flags and Referral Triggers in Income Assessment
+
+The following observations require referral to a senior underwriter before income is accepted: round-figure salary credits that do not match the payslip, salary credits from a personal rather than a company account, a change of employer within the three-month statement window, and cash deposits exceeding 30 percent of the declared monthly income.
