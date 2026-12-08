@@ -1,0 +1,25 @@
+# Credence Lending Policy Manual, Part 6: KYC and Document Checklist
+
+## 6.1 Acceptable Proof of Identity
+
+One of the following is required as proof of identity: a passport, a national identity card, a driving licence or a voter identity card. The document must be current, must carry a photograph, and the name must match the application exactly, allowing only for the presence or absence of a middle name.
+
+## 6.2 Acceptable Proof of Address
+
+One of the following is required as proof of address, dated within the last 90 days unless stated otherwise: a utility bill for electricity, water, gas or landline, a bank statement, a registered lease agreement (valid for its term), or a property tax receipt for the current year. A mobile phone bill is not accepted as proof of address.
+
+## 6.3 Photograph and Signature Requirements
+
+Two recent colour photographs of passport size on a plain background are required, taken within the last 6 months. The applicant signs the application in the presence of a Credence officer, who certifies that the signature matches the proof of identity.
+
+## 6.4 Document Validity Periods for KYC
+
+Proof of identity must be valid on the date of sanction. Proof of address must be dated within 90 days of the application, except lease agreements and property tax receipts as described in section 6.2. Photographs must be less than 6 months old. KYC documents older than 24 months on file must be refreshed before any new facility is sanctioned.
+
+## 6.5 Verification Method and Officer Certification
+
+Originals are sighted by a Credence officer and photocopies are stamped "verified against original" with the officer's name, employee number and date. Where originals cannot be sighted, a video verification call is recorded and retained for the life of the loan plus 5 years.
+
+## 6.6 Re-KYC Triggers
+
+KYC must be repeated when the customer changes name or address, when a document on file expires, when the customer's risk category is raised, or when there has been no customer-initiated transaction for 24 months. Re-KYC uses the same checklist as a new application.

@@ -1,0 +1,32 @@
+# Credence Lending Policy Manual, Part 4: Debt Burden Rules
+
+## 4.1 Definition of the Fixed Obligation to Income Ratio
+
+The Fixed Obligation to Income Ratio (FOIR) is the sum of all monthly fixed obligations, including the proposed Credence instalment, divided by the verified net monthly income from Part 2. It is expressed as a percentage and rounded to one decimal place. FOIR is computed by the loan system; underwriters may not adjust it manually.
+
+## 4.2 Which Obligations Count Toward FOIR
+
+The following are counted at their full monthly amount: instalments on all existing loans as reported by the credit bureau, 5 percent of the outstanding balance of every credit card, rent paid by the applicant, and court-ordered maintenance payments. Utility bills, insurance premiums and school fees are not counted.
+
+Obligations with fewer than 3 remaining instalments are excluded if the applicant provides the repayment schedule.
+
+## 4.3 Maximum FOIR by Income Band
+
+| Verified net monthly income | Maximum FOIR |
+| Up to Rs 50,000 | 45 percent |
+| Rs 50,001 to Rs 150,000 | 55 percent |
+| Above Rs 150,000 | 65 percent |
+
+An application whose FOIR exceeds the cap by no more than 2 percentage points may be approved by a senior underwriter with a written justification; larger breaches are declined.
+
+## 4.4 Treatment of Co-Applicant Obligations
+
+When two applicants apply jointly, the obligations of both are added together and compared with their combined verified income. A co-applicant may not be dropped after the FOIR has been computed in order to improve the ratio; the application must be resubmitted.
+
+## 4.5 Obligations Being Closed with the New Loan
+
+Where the purpose of the loan is to repay an existing facility, that facility's instalment is excluded from FOIR only if the disbursement is made directly to the other lender and a closure letter is obtained within 30 days. Loans taken over in this way are recorded as consolidation loans.
+
+## 4.6 Interaction Between FOIR and Credit Score Band
+
+Band A applicants receive the maximum FOIR for their income band without adjustment. Band B applicants have the cap reduced by 5 percentage points. Band C applicants have the cap reduced by 10 percentage points and the guarantor's income is not added to the denominator.

@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from app.config import QUERY_MAX_CHARS
+from app.config import QUERY_MAX_CHARS, SEARCH_DEFAULT_TOP_K, SEARCH_MAX_DOCUMENT_IDS, SEARCH_MAX_TOP_K
 
 
 class PageResult(BaseModel):
@@ -259,3 +259,55 @@ class DocumentListResponse(BaseModel):
     limit: int
     offset: int
     documents: list[StoredDocumentModel]
+
+
+# --- Retrieval -----------------------------------------------------------------------------
+
+
+class SearchRequest(BaseModel):
+    query: str = Field(max_length=QUERY_MAX_CHARS, description="Search text; the retrieval instruction is added server-side.")
+    top_k: int = Field(default=SEARCH_DEFAULT_TOP_K, ge=1, le=SEARCH_MAX_TOP_K)
+    document_ids: list[UUID] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=SEARCH_MAX_DOCUMENT_IDS,
+        description="Restrict the search to these documents. Omit (or null) to search everything; "
+        "an empty list is rejected rather than silently searching the whole corpus.",
+    )
+
+
+class SearchDocumentModel(BaseModel):
+    filename: str | None
+    sha256: str
+    created_at: datetime
+
+
+class SearchHitModel(BaseModel):
+    rank: int
+    score: float = Field(description="Cosine similarity (1 - cosine distance), higher is closer. No threshold is applied.")
+    chunk_id: UUID
+    document_id: UUID
+    index: int
+    text: str
+    token_count: int
+    page_start: int
+    page_end: int
+    heuristic_headings: list[HeadingRefModel]
+    segments: list[SegmentModel]
+    document: SearchDocumentModel
+
+
+class CorpusModel(BaseModel):
+    compatible_documents: int = Field(description="Documents embedded by the loaded model (within the filter).")
+    incompatible_documents: int = Field(description="Documents embedded by another model; never compared.")
+    candidate_chunks: int = Field(description="Chunks that competed for the top_k.")
+
+
+class SearchResponse(BaseModel):
+    query: str
+    query_token_count: int
+    model: ModelSummary
+    top_k: int
+    document_ids: list[UUID] | None
+    corpus: CorpusModel
+    results: list[SearchHitModel]

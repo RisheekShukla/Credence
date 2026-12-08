@@ -1,0 +1,25 @@
+# Credence Lending Policy Manual, Part 8: Restructuring and Hardship Policy
+
+## 8.1 Hardship Eligibility Triggers
+
+A borrower may request hardship assistance after an involuntary loss of employment, a reduction of verified income by at least 30 percent, a medical emergency affecting the borrower or an immediate family member, or a declared natural disaster in the borrower's district. The borrower must have paid at least 6 instalments and must not have been restructured in the previous 24 months.
+
+## 8.2 Evidence Required for a Hardship Application
+
+The borrower provides a written request, evidence of the trigger event (termination letter, revised payslips, medical certificate or disaster declaration), and bank statements for the last 3 months. Income is re-verified under the Income Verification Standards in Part 2 using the post-event figures.
+
+## 8.3 Moratorium Terms
+
+A moratorium suspends instalments for up to 3 months, extendable once by a further 3 months with senior underwriter approval. Interest continues to accrue during the moratorium and is added to the principal at the end, after which the instalment is recalculated. A moratorium does not change the days-past-due status of instalments already overdue when it begins.
+
+## 8.4 Tenure Extension Limits
+
+The tenure may be extended so that the recalculated instalment brings the Fixed Obligation to Income Ratio within the cap in section 4.3 for the borrower's post-event income. The total tenure after extension may not exceed 84 months for unsecured loans or 240 months for loans secured by residential property, and the borrower's age at the final instalment must respect section 1.1.
+
+## 8.5 Interest Rate Treatment Under Restructuring
+
+The contractual rate is unchanged by restructuring. No restructuring fee is charged. Late payment charges accrued during the 60 days before the hardship request are reversed once the restructured schedule is signed and the first restructured instalment is paid.
+
+## 8.6 Reporting of Restructured Accounts
+
+A restructured account is reported to the credit bureau with a restructured flag for 12 months after the first restructured instalment, after which the flag is removed if every instalment in that period was paid on time. The account returns to the standard collections schedule of Part 7 if two restructured instalments are missed.

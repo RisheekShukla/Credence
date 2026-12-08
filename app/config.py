@@ -139,3 +139,10 @@ DB_POOL_WAIT_TIMEOUT_SECONDS: Final[float] = 5.0
 """Per request: how long to wait for a free pooled connection before 503."""
 
 DOCUMENT_LIST_MAX_LIMIT: Final[int] = 200
+
+# --- Retrieval (Phase 5: exact cosine search) -----------------------------------------
+SEARCH_DEFAULT_TOP_K: Final[int] = 5
+SEARCH_MAX_TOP_K: Final[int] = 50
+SEARCH_MAX_DOCUMENT_IDS: Final[int] = 100
+"""Bounds on one search. No similarity threshold is applied: it will be
+calibrated with evaluation data (data/synthetic/eval)."""

@@ -1,0 +1,37 @@
+# Credence Lending Policy Manual, Part 1: Personal Loan Eligibility Policy
+
+## 1.1 Minimum Age and Residency Requirements
+
+An applicant must be at least 21 years old on the date of application and no older than 60 years old on the scheduled date of the final instalment. The applicant must be a resident of the country of operation and must have lived at the current or previous declared address for a combined period of at least 12 months.
+
+Non-resident applicants are not eligible for unsecured personal loans under this policy. They may be considered under the Collateral and Loan-to-Value Policy (Part 5) when acceptable domestic collateral is offered.
+
+## 1.2 Employment Tenure Rules
+
+Salaried applicants must have completed at least 6 months with the current employer and at least 24 months of total continuous employment. A gap of up to 60 days between two employments is not treated as a break in continuity.
+
+Self-employed applicants must demonstrate at least 36 months of continuous business operation under the same registration. A change of business name without a change of registration does not reset the tenure clock.
+
+## 1.3 Credit Score Bands
+
+Credence groups applicants into four credit score bands using the bureau score available on the application date:
+
+| Band | Bureau score | Treatment |
+| A | 760 and above | Eligible for all unsecured products at the base rate |
+| B | 700 to 759 | Eligible for unsecured products with a risk premium |
+| C | 650 to 699 | Eligible only for amounts up to Rs 500,000 with a guarantor |
+| D | below 650 | Not eligible for new unsecured credit |
+
+An applicant with no bureau history is placed in band C for the purpose of this policy and may be asked for additional income evidence under Part 2.
+
+## 1.4 Minimum Net Monthly Income Thresholds
+
+The minimum verified net monthly income is Rs 25,000 for salaried applicants and Rs 40,000 for self-employed applicants. Income is verified according to the Income Verification Standards in Part 2. Where two applicants apply jointly, the combined verified income is used, provided each co-applicant individually meets the age and residency rules of section 1.1.
+
+## 1.5 Exclusions and Ineligible Applicants
+
+The following applicants are not eligible for a personal loan regardless of income or score: persons with an active insolvency or bankruptcy proceeding, persons with a write-off recorded by any lender within the last 48 months, persons currently in a restructuring arrangement with Credence (see Part 8), and applicants whose identity could not be verified under the KYC checklist in Part 6.
+
+## 1.6 Guarantor Requirements for Band C Applicants
+
+A guarantor for a band C applicant must themselves qualify in band A or band B, must not be a co-borrower on any other Credence facility, and must provide the same income evidence as a primary applicant. The guarantor's own debt obligations are assessed under the Debt Burden Rules in Part 4 as if the guaranteed instalment were their own.

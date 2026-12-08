@@ -2,7 +2,7 @@
 
 The ingestion half of Credence, an intelligent loan-processing assistant (a learning project on fictional lending policies and synthetic documents). A FastAPI service that extracts text from PDFs with PyMuPDF, chunks it with full source traceability (by characters or by embedding-model tokens), embeds the chunks with a local BAAI/bge-small-en-v1.5 model and stores documents, chunks and vectors in PostgreSQL + pgvector.
 
-Milestones so far: 1 upload validation and extraction; 2 structure-aware chunking; 3A local embedding model; 3B token-aware chunking; 3C embedding endpoints with a one-at-a-time inference gate; 4 PostgreSQL + pgvector persistence with persistent document/chunk IDs and exact-duplicate detection. No OCR, retrieval, ANN index or LLM calls yet.
+Milestones so far: 1 upload validation and extraction; 2 structure-aware chunking; 3A local embedding model; 3B token-aware chunking; 3C embedding endpoints with a one-at-a-time inference gate; 4 PostgreSQL + pgvector persistence with persistent document/chunk IDs and exact-duplicate detection; 5 exact cosine retrieval with a synthetic evaluation corpus. No OCR, ANN index, hybrid search, reranking or LLM calls yet.
 
 ## Setup
 
@@ -50,7 +50,8 @@ curl -F "file=@sample.pdf;type=application/pdf" http://127.0.0.1:8000/documents/
 ```bash
 pytest              # offline: no model download, no database, torch is never imported
 pytest -m model     # real-model tests for BAAI/bge-small-en-v1.5 (downloads ~134 MB the first time)
-pytest -m db        # persistence tests against credence_test (needs docker compose up -d and TEST_DATABASE_URL)
+pytest -m db        # persistence + retrieval tests against credence_test (needs docker compose up -d and TEST_DATABASE_URL)
+pytest -m model_db -s   # real model + test database: ingests the synthetic corpus, prints the retrieval smoke report
 ```
 
 The tests build their PDFs in memory with PyMuPDF, so the repo has no binary fixtures. Database tests truncate every table before each test, so they refuse to run unless `TEST_DATABASE_URL` names a database ending in `_test`; they skip (with the reason) when it is unset or unreachable.
@@ -231,6 +232,44 @@ List stored documents newest first (`limit` ≤ 200, `offset`), or one document 
 | 500 | `database_error` | Any other database failure; detail stays server-side. |
 | 404 | `document_not_found` | Unknown document id. |
 
+## Retrieval
+
+### `POST /retrieval/search`
+
+```json
+{"query": "What documents must a self-employed applicant provide to prove income?", "top_k": 3, "document_ids": null}
+```
+
+`top_k` 1–50 (default 5). `document_ids` restricts the search to those documents; omit or `null` to search everything. An **empty list is rejected** (422) rather than silently searching the whole corpus; ids that do not exist → `422 unknown_document_ids` naming them.
+
+The query is embedded exactly as in `/embeddings/query` (same model, BGE instruction, inference gate, 502-token budget) **with no database connection held**. Then one short, read-only `REPEATABLE READ` transaction runs three statements on a single snapshot: the id check, the corpus counts, and the ranked search:
+
+```sql
+SELECT c.id, c.document_id, c.chunk_index, c.text, c.token_count, c.page_start, c.page_end,
+       c.segments, c.headings, d.filename, d.sha256, d.created_at,
+       1 - (c.embedding <=> %(query)s) AS score,          -- cosine similarity
+       count(*) OVER ()               AS candidate_chunks -- rows that competed, before LIMIT
+FROM document_chunks c JOIN documents d ON d.id = c.document_id
+WHERE d.model_fingerprint = %(fingerprint)s                       -- only the loaded model's vector space
+  AND (%(ids)s::uuid[] IS NULL OR d.id = ANY(%(ids)s::uuid[]))    -- optional document filter
+ORDER BY c.embedding <=> %(query)s, c.document_id, c.chunk_index  -- ties broken deterministically
+LIMIT %(top_k)s;
+```
+
+This is an **exact** scan: with no vector index Postgres computes the distance for every candidate chunk and sorts. Fine for thousands of chunks; ANN indexes are deferred until measurements say otherwise.
+
+Response: `query`, `query_token_count`, `model`, `top_k`, `document_ids`, a `corpus` block (`compatible_documents` embedded by the loaded model, `incompatible_documents` embedded by another model and never compared, `candidate_chunks`), and `results`, each with `rank`, `score`, persistent `chunk_id` / `document_id`, `index`, `text`, `token_count`, `page_start` / `page_end`, `heuristic_headings`, `segments` and `document` (`filename`, `sha256`, `created_at`).
+
+**No similarity threshold is applied.** An irrelevant query still returns `top_k` hits; on the synthetic corpus their top scores were 0.41–0.57 against 0.68–0.89 for relevant hits, but that gap is an observation, not a guarantee. The threshold will be calibrated with the evaluation data below. Use the `corpus` block to tell "nothing stored" / "stored by another model" / "filtered out" apart from "stored but dissimilar".
+
+Errors: `422 empty_query` / `query_too_long` / `unknown_document_ids` / validation; `503 inference_queue_*` or `database_unavailable`.
+
+### Synthetic corpus and labelled queries
+
+`data/synthetic/corpus/*.txt` is a fictional eight-part "Credence Lending Policy Manual" (eligibility, income verification, rates and fees, debt burden, collateral, KYC, collections, hardship) with unique numbered section headings and deliberately shared vocabulary between parts. `python scripts/synthetic_corpus.py build` renders them to `data/synthetic/corpus/pdf/` **byte-deterministically** (fixed `/ID`, no timestamps), so `python scripts/synthetic_corpus.py ingest` can be re-run safely: the server's SHA-256 check answers `created: false` instead of storing duplicates.
+
+`data/synthetic/eval/queries.json` holds 36 labelled queries (18 direct, 6 paraphrase, 4 multi-section, 4 hard-negative, 4 out-of-corpus). Relevance is labelled as `{document, section heading}` pairs, so labels survive re-chunking. `pytest -m model_db -s` ingests the corpus into the test database and prints the rank of the first relevant hit per query; it asserts structure only, never a score. The evaluation runner (recall@k, MRR, threshold calibration) is a later phase.
+
 ## Embeddings (library)
 
 `app/embedding.py` runs [BAAI/bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) locally on the CPU and returns 384-dimensional `float32` unit vectors.
@@ -292,9 +331,9 @@ app/
   embedding.py   local embedding model: identity, limits, inference, output checks
   inference.py   InferenceGate: one forward pass at a time, bounded waiting line, timeout
   db.py          DATABASE_URL/.env loading, connection pool, startup schema check, `python -m app.db migrate`
-  repository.py  plain-SQL reads/writes for documents and chunks (one transaction per ingest)
+  repository.py  plain-SQL reads/writes for documents and chunks (one transaction per ingest); exact cosine search
   schemas.py     Pydantic request/response models
-  api.py         /documents/{extract,chunk,embed,ingest}, GET /documents[/{id}], /embeddings/query, /embeddings/model
+  api.py         /documents/{extract,chunk,embed,ingest}, GET /documents[/{id}], /embeddings/{query,model}, /retrieval/search
   main.py        app factory (lifespan loads the model once, opens the pool) + `app` entrypoint
 db/migrations/   numbered SQL migrations (0001_initial.sql)
 docker-compose.yml, docker/initdb/   local pgvector/pgvector:pg17 on 127.0.0.1:5432; creates credence + credence_test
@@ -304,6 +343,11 @@ tests/
   conftest.py      TestClient fixture (no DB) and the db fixtures (migrated, truncated *_test database)
   test_persistence.py          ingest, duplicates (sequential + raced), rollback, round-trip, inspection (pytest -m db)
   test_persistence_offline.py  503 without a DB, fail-fast startup, .env loading, migration numbering
+  test_retrieval.py            search SQL with hand-built vectors (ranking, ties, filters, snapshot), endpoint contract (pytest -m db)
+  test_retrieval_model.py      real model + DB: ingests the synthetic corpus, prints the labelled-query report (pytest -m model_db)
+data/synthetic/
+  corpus/*.txt   fictional eight-part lending policy manual; corpus/pdf/ its deterministic PDF renders
+  eval/queries.json  36 labelled retrieval queries (direct, paraphrase, multi-section, hard-negative, out-of-corpus)
   test_extract.py         extraction endpoint tests
   test_chunking.py        chunking unit tests
   test_chunk_endpoint.py  chunk endpoint + /extract contract tests
@@ -319,5 +363,6 @@ tests/
 scripts/
   benchmark_embedding.py  measured load time, memory and latency
   demo_similarity.py      query vs relevant/unrelated passage scores
+  synthetic_corpus.py     build (deterministic PDFs) and ingest (idempotent) the synthetic corpus
 benchmarks/               benchmark results from this machine
 ```

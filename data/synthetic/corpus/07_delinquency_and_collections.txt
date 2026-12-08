@@ -1,0 +1,25 @@
+# Credence Lending Policy Manual, Part 7: Delinquency and Collections Policy
+
+## 7.1 Days Past Due Buckets
+
+An account is current when no instalment is overdue. It moves to bucket 1 at 1 to 30 days past due, bucket 2 at 31 to 60 days past due, bucket 3 at 61 to 90 days past due, and is classified as non-performing at 91 or more days past due. Bucket movement is computed nightly by the loan system from the oldest unpaid instalment.
+
+## 7.2 Reminder and Contact Schedule
+
+A payment reminder message is sent 3 days before each due date. On the first day past due an automated message is sent; on day 7 a telephone call is made; on day 15 a written notice is posted; on day 31 the account is assigned to a collections officer who must make contact at least once every 7 days. All contacts are logged with date, time, channel and outcome.
+
+## 7.3 Permitted and Prohibited Collection Practices
+
+Collection contact is permitted only between 8 a.m. and 7 p.m. on the customer's local time, and never on public holidays. Officers must identify themselves and Credence, must not contact the customer's employer or neighbours about the debt, and must not use threatening or abusive language. A customer may nominate a single preferred contact channel, which must be honoured.
+
+## 7.4 Non-Performing Classification and Provisioning
+
+At 91 days past due the account is classified as non-performing, interest accrual stops being recognised as income, and a provision of 25 percent of the outstanding balance is made. The provision rises to 50 percent at 181 days and to 100 percent at 365 days past due.
+
+## 7.5 Write-Off Criteria and Approval
+
+An account may be written off when it has been non-performing for at least 365 days, all collateral has been realised or found to be unrealisable, and the collections officer has documented at least 6 contact attempts in the last 90 days. Write-offs above Rs 1,000,000 require approval of the credit committee; smaller write-offs require the head of collections. Write-off does not extinguish the debt and recovery efforts may continue.
+
+## 7.6 Referral of Distressed Borrowers to Hardship Assessment
+
+When a borrower in bucket 1 or bucket 2 reports a loss of income, a medical emergency or a natural disaster, the collections officer must stop the standard contact schedule and refer the account to hardship assessment under Part 8 within 2 working days. Accounts in bucket 3 may be referred at the discretion of the head of collections.

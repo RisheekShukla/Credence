@@ -35,7 +35,7 @@ from app.embedding import (
     TokenizerParityError,
     shared_tokenizer,
 )
-from app.errors import DocumentNotFoundError
+from app.errors import DocumentNotFoundError, UnknownDocumentIdsError
 from app.extraction import PageText, extract_pages, extract_pages_with_layout
 from app.inference import InferenceGate
 from app.repository import (
@@ -50,12 +50,14 @@ from app.repository import (
     insert_document_with_chunks,
     list_chunks,
     list_documents,
+    search,
 )
 from app.schemas import (
     ChunkingConfigModel,
     ChunkingDefaultsModel,
     ChunkingResponse,
     ChunkModel,
+    CorpusModel,
     DocumentDetailResponse,
     DocumentListResponse,
     EmbeddedChunkModel,
@@ -72,6 +74,10 @@ from app.schemas import (
     PageResult,
     QueryEmbeddingRequest,
     QueryEmbeddingResponse,
+    SearchDocumentModel,
+    SearchHitModel,
+    SearchRequest,
+    SearchResponse,
     SegmentModel,
     SeparatorSegmentModel,
     SkippedPageModel,
@@ -551,3 +557,62 @@ async def document_detail(
     if record is None:
         raise DocumentNotFoundError(f"No document with id {document_id}.")
     return DocumentDetailResponse(**_stored_document(record), chunks=[_stored_chunk(c) for c in chunks])
+
+
+# --- Retrieval -----------------------------------------------------------------------------
+
+_SEARCH_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
+    422: {"model": ErrorResponse, "description": "empty_query, query_too_long, unknown_document_ids or validation error."},
+    500: {"model": ErrorResponse},
+    503: {"model": ErrorResponse, "description": "Inference slot busy, or database unavailable."},
+}
+
+
+@router.post("/retrieval/search", response_model=SearchResponse, responses=_SEARCH_ERROR_RESPONSES)
+async def retrieval_search(request: Request, body: SearchRequest) -> SearchResponse:
+    """Embed the query (same model, instruction and gate as /embeddings/query),
+    then rank stored chunks by exact cosine distance in PostgreSQL. Only chunks
+    embedded by the loaded model are compared. No similarity threshold."""
+    db, model, gate = _database(request), _embedder(request), _gate(request)
+
+    # 1. Inference, with no database connection held.
+    embedded = await run_in_threadpool(gate.run, lambda: model.embed_query(body.query))
+    vector = embedded.vectors[0]
+    if vector.shape != (model.identity.dimension,) or not np.isfinite(vector).all():
+        raise EmbeddingOutputError(f"bad query vector shape {vector.shape}")
+
+    # 2. One short read-only transaction: id check, corpus counts, ranked search.
+    def read():
+        with db.connection() as conn:
+            return search(conn, vector, model.identity.fingerprint, body.top_k, body.document_ids)
+
+    result = await run_in_threadpool(read)
+    if result.missing_document_ids:
+        missing = ", ".join(str(i) for i in result.missing_document_ids)
+        raise UnknownDocumentIdsError(f"Unknown document ids: {missing}.")
+
+    return SearchResponse(
+        query=body.query,
+        query_token_count=embedded.token_counts[0],
+        model=_model_summary(model),
+        top_k=body.top_k,
+        document_ids=body.document_ids,
+        corpus=CorpusModel(**asdict(result.counts)),
+        results=[
+            SearchHitModel(
+                rank=i + 1,
+                score=hit.score,
+                chunk_id=hit.chunk_id,
+                document_id=hit.document_id,
+                index=hit.chunk_index,
+                text=hit.text,
+                token_count=hit.token_count,
+                page_start=hit.page_start,
+                page_end=hit.page_end,
+                heuristic_headings=hit.headings,
+                segments=hit.segments,
+                document=SearchDocumentModel(filename=hit.filename, sha256=hit.sha256, created_at=hit.created_at),
+            )
+            for i, hit in enumerate(result.hits)
+        ],
+    )

@@ -192,3 +192,105 @@ def insert_document_with_chunks(
             raise DuplicateDocumentError(document.sha256) from exc
         raise
     return _document(row)
+
+
+# --- Retrieval ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SearchHit:
+    chunk_id: uuid.UUID
+    document_id: uuid.UUID
+    chunk_index: int
+    text: str
+    token_count: int
+    page_start: int
+    page_end: int
+    segments: list[dict[str, Any]]
+    headings: list[dict[str, Any]]
+    score: float  # cosine similarity = 1 - cosine distance
+    filename: str | None
+    sha256: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class CorpusCounts:
+    compatible_documents: int  # stored by the loaded model (searchable)
+    incompatible_documents: int  # stored by another model (never compared)
+    candidate_chunks: int  # chunks that competed for the top_k
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    counts: CorpusCounts
+    hits: list[SearchHit]
+    missing_document_ids: list[uuid.UUID]
+
+
+_SEARCH_SQL = """
+SELECT c.id AS chunk_id, c.document_id, c.chunk_index, c.text, c.token_count,
+       c.page_start, c.page_end, c.segments, c.headings,
+       d.filename, d.sha256, d.created_at,
+       1 - (c.embedding <=> %(query)s) AS score,
+       count(*) OVER () AS candidate_chunks
+FROM document_chunks c
+JOIN documents d ON d.id = c.document_id
+WHERE d.model_fingerprint = %(fingerprint)s
+  AND (%(ids)s::uuid[] IS NULL OR d.id = ANY(%(ids)s::uuid[]))
+ORDER BY c.embedding <=> %(query)s, c.document_id, c.chunk_index
+LIMIT %(top_k)s
+"""
+
+_CORPUS_SQL = """
+SELECT count(*) FILTER (WHERE model_fingerprint =  %(fingerprint)s) AS compatible_documents,
+       count(*) FILTER (WHERE model_fingerprint <> %(fingerprint)s) AS incompatible_documents
+FROM documents
+WHERE (%(ids)s::uuid[] IS NULL OR id = ANY(%(ids)s::uuid[]))
+"""
+
+
+def search(
+    conn: psycopg.Connection,
+    query_vector: np.ndarray,
+    fingerprint: str,
+    top_k: int,
+    document_ids: list[uuid.UUID] | None = None,
+) -> SearchResult:
+    """Exact cosine search over chunks embedded by `fingerprint`, optionally
+    restricted to `document_ids`. The id check, the corpus counts and the
+    ranked query all run inside one REPEATABLE READ, read-only transaction, so
+    they describe the same snapshot of the database even while ingests commit."""
+    with conn.transaction():
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        return _search_in_snapshot(conn, query_vector, fingerprint, top_k, document_ids)
+
+
+def _search_in_snapshot(
+    conn: psycopg.Connection,
+    query_vector: np.ndarray,
+    fingerprint: str,
+    top_k: int,
+    document_ids: list[uuid.UUID] | None,
+) -> SearchResult:
+    ids = list(document_ids) if document_ids is not None else None
+    missing: list[uuid.UUID] = []
+    if ids is not None:
+        found = {r["id"] for r in conn.execute("SELECT id FROM documents WHERE id = ANY(%s)", (ids,)).fetchall()}
+        missing = [i for i in ids if i not in found]
+        if missing:
+            return SearchResult(CorpusCounts(0, 0, 0), [], missing)
+
+    params = {"query": query_vector, "fingerprint": fingerprint, "ids": ids, "top_k": top_k}
+    counts = conn.execute(_CORPUS_SQL, params).fetchone()
+    rows = conn.execute(_SEARCH_SQL, params).fetchall()
+    hits = [SearchHit(**{k: v for k, v in r.items() if k != "candidate_chunks"}) for r in rows]
+    return SearchResult(
+        CorpusCounts(
+            compatible_documents=int(counts["compatible_documents"]),
+            incompatible_documents=int(counts["incompatible_documents"]),
+            candidate_chunks=int(rows[0]["candidate_chunks"]) if rows else 0,
+        ),
+        hits,
+        [],
+    )
