@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Credence · Retrieval Playground</title>
+<link rel="stylesheet" href="/playground/static/playground.css">
+</head>
+<body>
+<header class="topbar">
+  <div>
+    <strong>Credence</strong> <span class="muted">Retrieval Playground</span>
+    <span class="tag">internal · local only</span>
+  </div>
+  <div id="model-identity" class="muted mono">loading model identity…</div>
+</header>
+
+<main class="layout">
+  <!-- ───── left: controls ───── -->
+  <aside class="panel controls">
+    <section>
+      <label class="label" for="preset">Labelled query preset</label>
+      <select id="preset">
+        <option value="">— type your own question —</option>
+      </select>
+      <div id="preset-info" class="preset-info hidden">
+        <div class="preset-meta"><span id="preset-type" class="pill"></span> <span id="preset-id" class="mono muted"></span></div>
+        <div id="preset-notes" class="muted small"></div>
+        <div class="small"><strong>Expected relevant sections</strong></div>
+        <ul id="preset-expected" class="expected"></ul>
+      </div>
+    </section>
+
+    <section>
+      <label class="label" for="query">Question</label>
+      <textarea id="query" rows="4" placeholder="What documents must a self-employed applicant provide to prove income?"></textarea>
+    </section>
+
+    <section class="row">
+      <div>
+        <label class="label" for="topk">Top-K <span class="muted">(1–50)</span></label>
+        <input id="topk" type="number" min="1" max="50" value="5">
+      </div>
+      <div class="grow">
+        <label class="label" for="threshold">Similarity threshold <span id="threshold-value" class="mono">0.00</span></label>
+        <input id="threshold" type="range" min="0" max="1" step="0.01" value="0">
+        <div class="muted tiny">Applied in the browser only. 0 accepts everything. Cosine similarity, not a confidence.</div>
+      </div>
+    </section>
+
+    <section>
+      <div class="label-row">
+        <label class="label">Documents <span class="muted">(none selected = search all)</span></label>
+        <button id="docs-clear" class="link" type="button">clear</button>
+      </div>
+      <div id="documents" class="doclist"><span class="muted small">loading…</span></div>
+    </section>
+
+    <section>
+      <button id="search" class="primary" type="button">Search</button>
+      <span id="status" class="status"></span>
+    </section>
+
+    <section id="error" class="error hidden"></section>
+  </aside>
+
+  <!-- ───── right: diagnostics + results ───── -->
+  <section class="results-area">
+    <div id="diagnostics" class="panel diagnostics hidden">
+      <!-- one .run-diagnostics block per retrieval strategy run; one strategy today -->
+    </div>
+
+    <div id="expected-vs-actual" class="panel compare hidden">
+      <div class="label">Expected vs actual</div>
+      <table class="compare-table">
+        <thead><tr><th>Expected section</th><th>Document</th><th>Found at rank</th><th>Score</th></tr></thead>
+        <tbody id="compare-body"></tbody>
+      </table>
+    </div>
+
+    <div id="runs">
+      <!-- one .run column per strategy; cards inside -->
+    </div>
+
+    <div id="empty" class="panel muted">Run a search to see retrieved chunks here.</div>
+  </section>
+</main>
+
+<template id="card-template">
+  <article class="card">
+    <header class="card-head">
+      <span class="rank"></span>
+      <div class="scorebox">
+        <div class="scorebar"><div class="scorefill"></div><div class="scoremark"></div></div>
+        <span class="score mono"></span>
+      </div>
+      <span class="accept"></span>
+      <span class="doc mono"></span>
+    </header>
+    <div class="headings"></div>
+    <pre class="chunk-text"></pre>
+    <footer class="card-foot">
+      <span class="meta"></span>
+      <span class="chunk-id mono" title="chunk_id"></span>
+      <span class="spacer"></span>
+      <button class="link copy" type="button">copy text</button>
+      <button class="link toggle" type="button">source metadata</button>
+      <button class="link toggle-json" type="button">raw JSON</button>
+    </footer>
+    <div class="details hidden">
+      <div class="label">Source segments</div>
+      <table class="segments"><thead><tr><th>#</th><th>kind</th><th>role</th><th>page</th><th>page offsets</th><th>chunk offsets</th><th>separator</th></tr></thead><tbody></tbody></table>
+      <div class="label">Headings</div>
+      <pre class="headings-json mono"></pre>
+    </div>
+    <pre class="raw-json mono hidden"></pre>
+  </article>
+</template>
+
+<script src="/playground/static/playground.js"></script>
+</body>
+</html>

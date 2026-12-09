@@ -68,7 +68,9 @@ Persistence (Phase 4): PostgreSQL 17 + pgvector in Docker (`docker-compose.yml`,
 
 Retrieval (Phase 5): `POST /retrieval/search` (`query`, `top_k` 1–50 default 5, optional `document_ids` ≤ 100; `[]` rejected). Query embedded via the gate with no connection held, then one read-only REPEATABLE READ transaction: id check, corpus counts (compatible vs incompatible documents by `model_fingerprint`), exact `<=>` cosine search ordered by `(distance, document_id, chunk_index)`, `count(*) OVER ()` for candidates. No threshold. Synthetic corpus `data/synthetic/corpus/` (8 fictional policy parts, deterministic PDFs via `scripts/synthetic_corpus.py build|ingest`) and `data/synthetic/eval/queries.json` (36 labelled queries). No ANN index, hybrid search, reranking, LLM or OCR yet.
 
-Layout: `app/` (config, errors, limits, upload, extraction, chunking, tokenization, embedding, inference, db, repository, schemas, api, main), `db/migrations/`, `docker/`, `tests/`, `scripts/`, `benchmarks/`. See `README.md`.
+Retrieval Playground: `GET /playground` (`app/playground.py` + `app/static/playground/`, vanilla HTML/CSS/JS, hidden from OpenAPI, local-only developer tool; `LoopbackOnly` middleware answers 404 to non-loopback peers for `/playground*`; all API data rendered via `textContent`, test forbids HTML sinks). Calls only the public endpoints plus `GET /playground/eval-queries` (serves the labelled queries). The similarity threshold is applied in the browser only; the API has none. Results render from a list of "runs" so future strategies (hybrid, RRF, reranking) can be compared side by side.
+
+Layout: `app/` (config, errors, limits, upload, extraction, chunking, tokenization, embedding, inference, db, repository, schemas, api, playground, main), `db/migrations/`, `docker/`, `tests/`, `scripts/`, `benchmarks/`. See `README.md`.
 
 ### Commands
 
