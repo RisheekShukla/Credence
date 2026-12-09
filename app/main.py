@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 
+from app import playground
 from app.api import router
 from app.config import (
     INFERENCE_MAX_WAITING,
@@ -62,8 +63,11 @@ def create_app(
 
     app = FastAPI(title="Credence Document Service", version="0.3.0", lifespan=lifespan)
     app.add_middleware(BodySizeLimitMiddleware, max_body_bytes=MAX_REQUEST_BYTES)
+    app.add_middleware(playground.LoopbackOnly)  # /playground* only answers to the loopback peer
     register_exception_handlers(app)
     app.include_router(router)
+    app.include_router(playground.router)  # local developer page; not part of the API contract
+    app.mount("/playground/static", playground.static_files, name="playground-static")
 
     @app.get("/", include_in_schema=False)
     async def root() -> RedirectResponse:

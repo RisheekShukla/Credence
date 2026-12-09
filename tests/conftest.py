@@ -10,6 +10,9 @@ from app.main import create_app
 from tests.fake_embedding import fake_model
 
 TEST_DATABASE_URL_ENV = "TEST_DATABASE_URL"
+LOOPBACK_CLIENT = ("127.0.0.1", 50000)
+"""TestClient's default peer is ("testclient", 50000); the playground only
+answers loopback peers, so the fixtures present as 127.0.0.1."""
 
 
 @pytest.fixture
@@ -18,7 +21,7 @@ def client() -> Iterator[TestClient]:
     torch. The fake has the real model's 512-token limit so default chunking
     configs are valid, but an 8-dimensional output and a ~40-word vocabulary."""
     app = create_app(model_loader=lambda: fake_model(max_tokens=512)[0], database=None)
-    with TestClient(app) as test_client:
+    with TestClient(app, client=LOOPBACK_CLIENT) as test_client:
         yield test_client
 
 
@@ -86,5 +89,5 @@ def db_app(db_url: str, db_conn: psycopg.Connection):
 
 @pytest.fixture
 def db_client(db_app) -> Iterator[TestClient]:
-    with TestClient(db_app) as test_client:
+    with TestClient(db_app, client=LOOPBACK_CLIENT) as test_client:
         yield test_client

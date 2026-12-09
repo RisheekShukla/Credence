@@ -264,6 +264,10 @@ Response: `query`, `query_token_count`, `model`, `top_k`, `document_ids`, a `cor
 
 Errors: `422 empty_query` / `query_too_long` / `unknown_document_ids` / validation; `503 inference_queue_*` or `database_unavailable`.
 
+### Retrieval Playground (`/playground`)
+
+A disposable, local-only developer page (plain HTML/CSS/JS in `app/static/playground/`, served by `app/playground.py`, hidden from the OpenAPI schema) for exploring search results without reading raw JSON. **Access**: every path under `/playground` answers 404 unless the TCP peer is the loopback interface (`LoopbackOnly` middleware; verified from a LAN address). Hiding from OpenAPI is not access control. Do not expose the service through a reverse proxy, which would make every client look local. **Rendering**: all API data (chunk text, headings, filenames, metadata) is inserted with `textContent`, never as HTML; verified with a PDF containing `<script>` and `onerror` payloads, and enforced by a test that forbids HTML-interpreting sinks in the script. It only calls the public endpoints: `GET /embeddings/model`, `GET /documents`, `POST /retrieval/search`, plus `GET /playground/eval-queries`, which serves `data/synthetic/eval/queries.json` as presets. Pick a labelled query to see its expected sections next to the actual hits; set Top-K and an optional document filter; the **similarity threshold slider is applied in the browser only** (rejected chunks stay visible but muted, no request is made and the API has no threshold). Each card shows rank, score bar, full chunk text, headings, pages, token count, chunk id, source segments and raw JSON. Results are rendered from a list of "runs" so later strategies (hybrid, RRF, reranking) can be compared side by side with their own latency and scores.
+
 ### Synthetic corpus and labelled queries
 
 `data/synthetic/corpus/*.txt` is a fictional eight-part "Credence Lending Policy Manual" (eligibility, income verification, rates and fees, debt burden, collateral, KYC, collections, hardship) with unique numbered section headings and deliberately shared vocabulary between parts. `python scripts/synthetic_corpus.py build` renders them to `data/synthetic/corpus/pdf/` **byte-deterministically** (fixed `/ID`, no timestamps), so `python scripts/synthetic_corpus.py ingest` can be re-run safely: the server's SHA-256 check answers `created: false` instead of storing duplicates.
@@ -334,6 +338,7 @@ app/
   repository.py  plain-SQL reads/writes for documents and chunks (one transaction per ingest); exact cosine search
   schemas.py     Pydantic request/response models
   api.py         /documents/{extract,chunk,embed,ingest}, GET /documents[/{id}], /embeddings/{query,model}, /retrieval/search
+  playground.py  /playground developer page (static HTML/CSS/JS in app/static/playground/, hidden from the schema)
   main.py        app factory (lifespan loads the model once, opens the pool) + `app` entrypoint
 db/migrations/   numbered SQL migrations (0001_initial.sql)
 docker-compose.yml, docker/initdb/   local pgvector/pgvector:pg17 on 127.0.0.1:5432; creates credence + credence_test
