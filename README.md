@@ -150,6 +150,10 @@ If an internal bug ever breaks one of these, the request fails with 500 instead 
 
 A line counts as a heading only if its font is at least 1.2× the document's most common font size, it's at most 120 characters, and it contains a letter or digit. Headings are never inferred from text patterns. `heuristic_headings` may be wrong or incomplete, and is empty when nothing qualifies.
 
+#### Sections and heading-only sections (chunker version 2)
+
+Every detected heading starts a section, and a chunk never spans two sections. A section that contains nothing but headings is **merged into the section that follows it when that section is nested under it** (its heading path extends the heading-only one): a document title followed directly by "1.1 …" opens the first chunk of 1.1 instead of becoming a 15–20-token chunk of its own. Chains fold the same way (Part › Chapter › 1.1). A heading-only section followed by a sibling or an outer heading, or ending the document, stays a chunk of its own, so unrelated sections are never merged. The merged title keeps its own source offsets; every guarantee above is unchanged. This applies to both sizing modes. `app/config.py: CHUNKER_VERSION` names the algorithm (`"1"`: no merge, `"2"`: merge) and is stored with every ingested document; see the retrieval comparison in `benchmarks/retrieval/` for the measured effect.
+
 ### `POST /documents/embed`
 
 Same upload rules as `/documents/extract`, always token-chunked (`target_tokens`, `max_tokens`, `overlap_tokens` as above; `chunk_by` is not a parameter here). Extracts, chunks with the loaded model's own tokenizer, embeds every chunk and returns the chunks exactly as `/documents/chunk?chunk_by=tokens` would, each with an `embedding` (384 full-precision floats, unit length), plus a `model` block saying which model produced them:
@@ -207,12 +211,12 @@ Same upload and `target_tokens` / `max_tokens` / `overlap_tokens` parameters as 
 ```json
 {"document_id": "160731ac-…", "created": true, "note": null, "sha256": "cb9b44af…", "filename": "lending_policy.pdf",
  "byte_size": 2759, "page_count": 2, "chunk_count": 3,
- "config": {"target_tokens": 400, "max_tokens": 480, "overlap_tokens": 50},
+ "config": {"target_tokens": 400, "max_tokens": 480, "overlap_tokens": 50}, "chunker_version": "2",
  "model": {"name": "BAAI/bge-small-en-v1.5", "revision": "5c38ec7c…", "fingerprint": "e854dc44…", "dimension": 384},
  "skipped_pages": [], "ocr_flagged_pages": [], "created_at": "2026-12-06T11:13:43Z"}
 ```
 
-**Duplicates.** The SHA-256 of the uploaded bytes is `UNIQUE` in `documents`. Before any extraction or inference the service looks the hash up; if the PDF is already stored it answers `200` with `created: false`, the stored document (stored config and model, not the requested ones) and a `note` that says the existing document was returned unchanged and whether the requested chunking config or the loaded model differ from the stored ones. Detection is byte-exact: the same content re-saved with a different PDF `/ID` or metadata is a new document. If two uploads of the same file race past the pre-check, the loser's `INSERT` hits the constraint, its transaction rolls back, and it returns the winner's row with `created: false` (the duplicate computation is discarded). Only that constraint is treated as a duplicate; any other database error is a 5xx.
+**Duplicates.** The SHA-256 of the uploaded bytes is `UNIQUE` in `documents`. Before any extraction or inference the service looks the hash up; if the PDF is already stored it answers `200` with `created: false`, the stored document (stored config, chunker version and model, not the current ones) and a `note` that says the existing document was returned unchanged and whether the requested chunking config, the running chunker version or the loaded model differ from the stored ones. A changed chunking algorithm therefore never re-chunks a stored PDF by itself: delete the document first (`scripts/synthetic_corpus.py reset` does this for the synthetic corpus). Detection is byte-exact: the same content re-saved with a different PDF `/ID` or metadata is a new document. If two uploads of the same file race past the pre-check, the loser's `INSERT` hits the constraint, its transaction rolls back, and it returns the winner's row with `created: false` (the duplicate computation is discarded). Only that constraint is treated as a duplicate; any other database error is a 5xx.
 
 **Connections.** A pooled connection (`psycopg_pool`, 1–4 connections) is borrowed twice per ingest and for milliseconds each time: once for the hash lookup, once for the write transaction, which starts only after embedding has finished. Nothing is held during extraction, chunking or inference.
 
@@ -220,9 +224,9 @@ Same upload and `target_tokens` / `max_tokens` / `overlap_tokens` parameters as 
 
 List stored documents newest first (`limit` ≤ 200, `offset`), or one document with its chunks in order; `?include_embeddings=true` adds each chunk's vector. Unknown id → `404 document_not_found`.
 
-### Schema (`db/migrations/0001_initial.sql`)
+### Schema (`db/migrations/`)
 
-`documents(id UUID, sha256 UNIQUE, filename, byte_size, page_count, chunk_count, chunking JSONB, skipped_pages JSONB, ocr_flagged_pages INTEGER[], model_name, model_revision, model_fingerprint, embedding_dimension, created_at)` and `document_chunks(id UUID, document_id → documents ON DELETE CASCADE, chunk_index, text, token_count, page_start, page_end, segments JSONB, headings JSONB, embedding VECTOR(384), UNIQUE(document_id, chunk_index))`. Model identity is stored per document: all of a document's chunks were embedded in one pass by one model, and later retrieval filters by `model_fingerprint` so vectors from different models are never compared. No ANN index yet (exact search only); `schema_migrations` records applied versions and the app refuses to start on a version mismatch.
+`documents(id UUID, sha256 UNIQUE, filename, byte_size, page_count, chunk_count, chunking JSONB, chunker_version TEXT, skipped_pages JSONB, ocr_flagged_pages INTEGER[], model_name, model_revision, model_fingerprint, embedding_dimension, created_at)` and `document_chunks(id UUID, document_id → documents ON DELETE CASCADE, chunk_index, text, token_count, page_start, page_end, segments JSONB, headings JSONB, embedding VECTOR(384), UNIQUE(document_id, chunk_index))`. Model identity is stored per document: all of a document's chunks were embedded in one pass by one model, and later retrieval filters by `model_fingerprint` so vectors from different models are never compared. `chunker_version` (migration `0002`, default `'1'` for rows that predate it) records which chunking algorithm produced the chunks, because the config triple alone cannot tell a stale ingest from a fresh one. No ANN index yet (exact search only); `schema_migrations` records applied versions and the app refuses to start on a version mismatch.
 
 ### Database errors
 
@@ -270,7 +274,7 @@ A disposable, local-only developer page (plain HTML/CSS/JS in `app/static/playgr
 
 ### Synthetic corpus and labelled queries
 
-`data/synthetic/corpus/*.txt` is a fictional eight-part "Credence Lending Policy Manual" (eligibility, income verification, rates and fees, debt burden, collateral, KYC, collections, hardship) with unique numbered section headings and deliberately shared vocabulary between parts. `python scripts/synthetic_corpus.py build` renders them to `data/synthetic/corpus/pdf/` **byte-deterministically** (fixed `/ID`, no timestamps), so `python scripts/synthetic_corpus.py ingest` can be re-run safely: the server's SHA-256 check answers `created: false` instead of storing duplicates.
+`data/synthetic/corpus/*.txt` is a fictional eight-part "Credence Lending Policy Manual" (eligibility, income verification, rates and fees, debt burden, collateral, KYC, collections, hardship) with unique numbered section headings and deliberately shared vocabulary between parts. `python scripts/synthetic_corpus.py build` renders them to `data/synthetic/corpus/pdf/` **byte-deterministically** (fixed `/ID`, no timestamps), so `python scripts/synthetic_corpus.py ingest` can be re-run safely: the server's SHA-256 check answers `created: false` instead of storing duplicates. The flip side is that a new chunking algorithm never re-chunks the stored corpus by itself. `python scripts/synthetic_corpus.py reset` finds the stored rows by the SHA-256 of the eight local PDFs (never by name or id), lists them, and deletes nothing; `reset --delete` removes exactly those eight documents and their chunks in one transaction, and refuses if fewer than eight are stored. Other documents in the database are never touched.
 
 `data/synthetic/eval/queries.json` holds 36 labelled queries (18 direct, 6 paraphrase, 4 multi-section, 4 hard-negative, 4 out-of-corpus). Relevance is labelled as `{document, section heading}` pairs, so labels survive re-chunking. `pytest -m model_db -s` ingests the corpus into the test database and prints the rank of the first relevant hit per query; it asserts structure only, never a score.
 
@@ -281,13 +285,19 @@ uvicorn app.main:app                                   # in one terminal
 python scripts/evaluate_retrieval.py --label baseline  # writes benchmarks/retrieval/baseline/{results.json,report.md}
 ```
 
-Through the HTTP API: ingests the eight corpus PDFs (idempotent), **verifies** that the stored documents carry the intended chunking config and the loaded model's fingerprint (aborts otherwise), isolates the corpus by passing exactly those `document_ids` to every search and asserting `compatible_documents == 8`, sends **one top-50 request per query** and slices it for K ∈ {1, 3, 5, 10, 20, 50}, then runs a separate top-5 pass for latency reference only.
+Through the HTTP API: ingests the eight corpus PDFs (idempotent), **verifies** that the stored documents carry the intended chunking config, the current `CHUNKER_VERSION` and the loaded model's fingerprint (aborts otherwise, pointing at `reset`), isolates the corpus by passing exactly those `document_ids` to every search and asserting `compatible_documents == 8`, sends **one top-50 request per query** and slices it for K ∈ {1, 3, 5, 10, 20, 50}, then runs a separate top-5 pass for latency reference only.
 
 Metric definitions (`app/retrieval_eval.py`): a hit **matches** a label when it is from the label's document and the section heading is a detected heading of the chunk or a whole line of its text (never a bare substring). **Hit Rate@K**: any relevant hit in the top K. **Section-level Recall@K**: distinct labelled sections covered ÷ labelled sections (two chunks of one section cover it once). **Chunk-level Precision@K**: relevant hits ÷ K, fixed denominator; fewer than K returned means the missing positions count as non-relevant. **MRR@K**: 1 ÷ first relevant rank if ≤ K. Reported per query type and over all in-corpus queries; out-of-corpus queries have no labels and are reported as score distributions only.
 
 The threshold analysis is **diagnostic**: it uses ground-truth labels the production system never has and is not a decision rule. Four separate views per threshold: query-level acceptance of the highest score (in-corpus vs out-of-corpus = false acceptance), relevant evidence retained vs lost (best relevant hit above/below t), section recall@5 after filtering, and irrelevant top-5 chunks accepted. Latency is the top-50 request's client wall clock (median, p95); K-sliced metrics have no latency of their own.
 
-`results.json` records git commit and uncommitted files, model identity, the stored chunking config, the queries file hash, each corpus PDF's SHA-256 and document id, and per-query hits with their match decisions, so every metric can be recomputed without inference. The committed baseline lives in `benchmarks/retrieval/`.
+`results.json` records git commit and uncommitted files, model identity, the stored chunking config and chunker version, the queries file hash, each corpus PDF's SHA-256 and document id, and per-query hits with their match decisions, so every metric can be recomputed without inference. The committed runs live in `benchmarks/retrieval/`; earlier runs are never modified.
+
+```bash
+python scripts/compare_retrieval.py baseline-2026-12-09 title-merge-2026-12-09
+```
+
+compares two runs: it **refuses** unless corpus hash, queries hash, model fingerprint and the evaluation configuration (K values, top_k, threshold grid, intended chunking) are identical, so only the code commit and the chunking algorithm may differ. It writes `comparison-vs-<before>.{json,md}` into the later run's folder: metric deltas per query type, latency deltas, chunk counts per document, title-only chunks among the hits, a per-query table (first relevant rank, section recall@5, chunk precision@5, top-1 score, verdict improved / regressed / mixed / unchanged) and the failure sets (fixed, new, persisting).
 
 ## Embeddings (library)
 

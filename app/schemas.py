@@ -221,6 +221,9 @@ class StoredDocumentModel(BaseModel):
     page_count: int
     chunk_count: int
     config: TokenChunkingConfigModel
+    chunker_version: str = Field(
+        description="The chunking algorithm that produced the stored chunks (app.config.CHUNKER_VERSION at ingest time)."
+    )
     model: StoredModelModel
     skipped_pages: list[SkippedPageModel]
     ocr_flagged_pages: list[int]

@@ -4,8 +4,10 @@ running HTTP API.
     python scripts/evaluate_retrieval.py [--base-url http://127.0.0.1:8000] [--label NAME]
 
 Steps: check the server and model; ingest the eight corpus PDFs (idempotent);
-verify their stored chunking config and model fingerprint match the intended
-benchmark configuration; run every labelled query once with top_k=50 filtered
+verify their stored chunking config, chunker version and model fingerprint
+match the intended benchmark configuration (a stale ingest from an older
+chunker is refused: run `scripts/synthetic_corpus.py reset --delete` first);
+run every labelled query once with top_k=50 filtered
 to exactly those documents; run a separate top_k=5 latency pass; compute the
 metrics (app/retrieval_eval.py); write benchmarks/retrieval/<label>/results.json
 and report.md. results.json keeps per-query hits with their match decisions,
@@ -56,7 +58,7 @@ THRESHOLDS = {"start": 0.0, "stop": 1.0, "step": 0.01}
 
 LIMITATIONS = [
     "Relevance is matched by section heading (exact detected heading or whole line of the chunk text); it is specific to this corpus, where every section is heading-isolated and headings are unique.",
-    "Title-only chunks (a document's level-1 title alone) never match a section label and therefore count as irrelevant hits. They are a known chunking artefact, deliberately not fixed before this baseline.",
+    f"Chunker version {config.CHUNKER_VERSION} (see app/config.py: CHUNKER_VERSION for the history). Title-only chunks (a document's level-1 title alone) never match a section label and count as irrelevant hits; version 2 merges them into the following nested section.",
     "Only four out-of-corpus queries: the false-acceptance side of the threshold analysis is statistically weak.",
     "Chunk-level Precision@K has a low ceiling because each section is one chunk: a query with two labelled sections cannot exceed 0.4 at K=5.",
     "Latency is measured on this machine (CPU inference, local Docker PostgreSQL) and is comparable only with runs on the same host.",
@@ -103,22 +105,27 @@ def ingest_corpus(client: httpx.Client) -> list[dict]:
             "chunk_count": body["chunk_count"],
             "created": body["created"],
             "stored_chunking": body["config"],
+            "stored_chunker_version": body["chunker_version"],
             "stored_model_fingerprint": body["model"]["fingerprint"],
         })
     return docs
 
 
 def verify_benchmark_configuration(docs: list[dict], model: dict) -> dict:
-    """The stored documents must have been embedded with the intended chunking
-    config by the model currently loaded; otherwise the baseline would silently
-    describe something else."""
+    """The stored documents must have been chunked with the intended config BY
+    THE CURRENT CHUNKER VERSION and embedded by the model currently loaded;
+    otherwise the run would silently describe something else (the SHA-256
+    duplicate check returns old rows for an unchanged PDF)."""
+    reset_hint = "Run `python scripts/synthetic_corpus.py reset` (then `--delete`) and re-run."
     for d in docs:
         if d["stored_chunking"] != INTENDED_CHUNKING:
-            fail(f"{d['filename']} was stored with chunking {d['stored_chunking']}, benchmark expects {INTENDED_CHUNKING}. "
-                 "Delete it (DELETE FROM documents WHERE id = ...) and re-run.")
+            fail(f"{d['filename']} was stored with chunking {d['stored_chunking']}, benchmark expects {INTENDED_CHUNKING}. {reset_hint}")
+        if d["stored_chunker_version"] != config.CHUNKER_VERSION:
+            fail(f"{d['filename']} was chunked by chunker version {d['stored_chunker_version']}, this code is version "
+                 f"{config.CHUNKER_VERSION}. {reset_hint}")
         if d["stored_model_fingerprint"] != model["fingerprint"]:
             fail(f"{d['filename']} was embedded by model fingerprint {d['stored_model_fingerprint']}, loaded model is {model['fingerprint']}.")
-    return INTENDED_CHUNKING
+    return {**INTENDED_CHUNKING, "chunker_version": config.CHUNKER_VERSION}
 
 
 def search(client: httpx.Client, query: str, top_k: int, document_ids: list[str]) -> tuple[dict, float]:
@@ -157,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
         chunking = verify_benchmark_configuration(docs, model)
         document_ids = [d["document_id"] for d in docs]
         print(f"corpus: {len(docs)} documents, {sum(d['chunk_count'] for d in docs)} chunks "
-              f"({sum(1 for d in docs if d['created'])} newly ingested)")
+              f"({sum(1 for d in docs if d['created'])} newly ingested), chunker version {config.CHUNKER_VERSION} verified")
 
         queries = json.loads(QUERIES_FILE.read_text(encoding="utf-8"))["queries"]
         evaluations: list[QueryEvaluation] = []
@@ -204,7 +211,7 @@ def main(argv: list[str] | None = None) -> int:
             "model": {k: model[k] for k in ("name", "revision", "revision_verified", "fingerprint", "dimension")},
             "chunking": chunking,
             "queries_sha256": sha256_file(QUERIES_FILE),
-            "corpus": [{k: d[k] for k in ("filename", "sha256", "document_id", "chunk_count", "created")} for d in docs],
+            "corpus": [{k: d[k] for k in ("filename", "sha256", "document_id", "chunk_count", "created", "stored_chunker_version")} for d in docs],
             "corpus_sha256": hashlib.sha256("".join(d["sha256"] for d in docs).encode()).hexdigest(),
         },
         "metrics": aggregate(evaluations),

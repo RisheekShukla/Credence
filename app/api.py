@@ -19,6 +19,7 @@ from app.chunking import (
     chunk_pages,
 )
 from app.config import (
+    CHUNKER_VERSION,
     DEFAULT_CHUNK_MAX_CHARS,
     DEFAULT_CHUNK_MAX_TOKENS,
     DEFAULT_CHUNK_OVERLAP_CHARS,
@@ -402,6 +403,7 @@ def _stored_document(record: DocumentRecord) -> dict:
         page_count=record.page_count,
         chunk_count=record.chunk_count,
         config=TokenChunkingConfigModel(**record.chunking),
+        chunker_version=record.chunker_version,
         model=StoredModelModel(
             name=record.model_name,
             revision=record.model_revision,
@@ -433,6 +435,11 @@ def _duplicate_note(existing: DocumentRecord, config: TokenChunkingConfig, model
     if existing.chunking != asdict(config):
         stored = TokenChunkingConfigModel(**existing.chunking).model_dump()  # stable key order (JSONB reorders)
         parts.append(f"Requested chunking config {asdict(config)} differs from the stored one {stored}.")
+    if existing.chunker_version != CHUNKER_VERSION:
+        parts.append(
+            f"The stored chunks were produced by chunker version {existing.chunker_version}; "
+            f"this service runs version {CHUNKER_VERSION}. Delete the document to re-chunk it."
+        )
     if existing.model_fingerprint != model.identity.fingerprint:
         parts.append(
             f"The loaded model (fingerprint {model.identity.fingerprint[:12]}...) differs from the "
@@ -473,6 +480,7 @@ async def ingest_document(
         byte_size=len(data),
         page_count=len(pages),
         chunking=asdict(config),
+        chunker_version=CHUNKER_VERSION,
         skipped_pages=[asdict(p) for p in result.skipped_pages],
         ocr_flagged_pages=list(result.ocr_flagged_pages),
         model_name=model.identity.name,

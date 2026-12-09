@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from psycopg.errors import DataException, UniqueViolation
 
 import app.api
+from app.config import CHUNKER_VERSION
 from app.db import Database, DatabaseSchemaError, apply_migrations
 from pgvector import Vector
 
@@ -19,7 +20,9 @@ from app.repository import (
     DuplicateDocumentError,
     NewChunk,
     NewDocument,
+    delete_documents_by_sha256s,
     find_document_by_sha,
+    find_documents_by_sha256s,
     insert_document_with_chunks,
     vector_to_numpy,
 )
@@ -54,7 +57,7 @@ def unit(seed: int, dim: int = 384) -> np.ndarray:
 def new_document(sha: str = "a" * 64) -> NewDocument:
     return NewDocument(
         sha256=sha, filename="x.pdf", byte_size=10, page_count=1, chunking=TOKEN_PARAMS,
-        skipped_pages=[], ocr_flagged_pages=[], model_name="fake", model_revision=None,
+        chunker_version=CHUNKER_VERSION, skipped_pages=[], ocr_flagged_pages=[], model_name="fake", model_revision=None,
         model_fingerprint="0" * 64, embedding_dimension=384,
     )
 
@@ -156,6 +159,36 @@ def test_duplicate_with_different_config_says_so_and_keeps_the_stored_config(db_
     assert body["config"] == TOKEN_PARAMS  # stored, not requested
     assert body["note"].startswith("Existing document returned unchanged. Requested chunking config")
     assert "'target_tokens': 400" in body["note"]
+
+
+def test_ingest_stores_the_chunker_version_and_flags_a_stale_duplicate(db_client: TestClient, db_conn: psycopg.Connection) -> None:
+    pdf = policy_pdf()
+    first = post_pdf(db_client, "/documents/ingest", pdf).json()
+    assert first["chunker_version"] == CHUNKER_VERSION
+    assert db_conn.execute("SELECT chunker_version FROM documents").fetchone()["chunker_version"] == CHUNKER_VERSION
+
+    db_conn.execute("UPDATE documents SET chunker_version = '1' WHERE id = %s", (first["document_id"],))
+    body = post_pdf(db_client, "/documents/ingest", pdf).json()
+
+    assert body["created"] is False and body["chunker_version"] == "1"
+    assert f"produced by chunker version 1; this service runs version {CHUNKER_VERSION}" in body["note"]
+    assert db_client.get(f"/documents/{first['document_id']}").json()["chunker_version"] == "1"
+
+
+def test_delete_by_sha256_removes_exactly_those_documents_and_their_chunks(db_url: str, db_conn: psycopg.Connection) -> None:
+    for sha in ("a" * 64, "b" * 64, "c" * 64):
+        insert_document_with_chunks(db_conn, new_document(sha), [new_chunk(1), new_chunk(2)])
+    db_conn.commit()
+
+    found = find_documents_by_sha256s(db_conn, ["a" * 64, "b" * 64, "f" * 64])
+    assert sorted(d.sha256 for d in found) == ["a" * 64, "b" * 64]  # unknown hashes are simply absent
+
+    deleted = delete_documents_by_sha256s(db_conn, ["a" * 64, "b" * 64])
+
+    assert sorted(d.sha256 for d in deleted) == ["a" * 64, "b" * 64]
+    assert [r["sha256"] for r in db_conn.execute("SELECT sha256 FROM documents").fetchall()] == ["c" * 64]
+    assert db_conn.execute("SELECT count(*) AS n FROM document_chunks").fetchone()["n"] == 2  # only c's chunks remain
+    assert delete_documents_by_sha256s(db_conn, ["a" * 64]) == []  # already gone: nothing to do
 
 
 def test_duplicate_embedded_by_another_model_is_flagged(db_client: TestClient, db_conn: psycopg.Connection) -> None:
