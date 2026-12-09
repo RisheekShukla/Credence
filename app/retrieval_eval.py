@@ -433,3 +433,239 @@ def render_markdown(results: dict[str, Any]) -> str:
         add(f"- {item}")
     add("")
     return "\n".join(lines)
+
+
+# --- comparing two runs ------------------------------------------------------------------------
+
+COMPARABLE_CONFIG_KEYS: tuple[str, ...] = (
+    "top_k", "k_values", "threshold_grid", "queries_file", "coverage_k", "irrelevant_k", "intended_chunking",
+)
+
+
+class NotComparableError(ValueError):
+    """Two runs measured different things; a metric delta would be meaningless."""
+
+
+def check_comparable(before: dict[str, Any], after: dict[str, Any]) -> None:
+    """Same corpus bytes, same queries file, same model, same evaluation
+    configuration (K values, top_k, thresholds, intended chunking). The
+    chunking ALGORITHM (provenance.chunking.chunker_version) and the code commit
+    are allowed to differ: they are what a comparison is for."""
+    checks = {
+        "corpus_sha256": (before["provenance"]["corpus_sha256"], after["provenance"]["corpus_sha256"]),
+        "queries_sha256": (before["provenance"]["queries_sha256"], after["provenance"]["queries_sha256"]),
+        "model.fingerprint": (before["provenance"]["model"]["fingerprint"], after["provenance"]["model"]["fingerprint"]),
+        "model.name": (before["provenance"]["model"]["name"], after["provenance"]["model"]["name"]),
+        "query_count": (before["run"]["query_count"], after["run"]["query_count"]),
+    }
+    for key in COMPARABLE_CONFIG_KEYS:
+        checks[f"config.{key}"] = (before["config"].get(key), after["config"].get(key))
+    mismatches = [f"{k}: {a!r} != {b!r}" for k, (a, b) in checks.items() if a != b]
+    if mismatches:
+        raise NotComparableError("runs are not comparable: " + "; ".join(mismatches))
+
+
+def evaluations_from_results(results: dict[str, Any]) -> list[QueryEvaluation]:
+    """Rebuild per-query evaluations from a results.json, trusting its recorded
+    match decisions (the chunk text is not stored, so matches are not redone)."""
+    out = []
+    for q in results["queries"]:
+        labels = tuple(Label(l["document"], l["section"]) for l in q["labels"])
+        hits = tuple(
+            Hit(rank=h["rank"], score=h["score"], document=h["document"], headings=tuple(h["headings"]),
+                chunk_id=h["chunk_id"], chunk_index=h["chunk_index"])
+            for h in q["hits"]
+        )
+        matched = tuple(frozenset(Label(m["document"], m["section"]) for m in h["matched_sections"]) for h in q["hits"])
+        out.append(QueryEvaluation(q["id"], q["type"], labels, hits, matched))
+    return out
+
+
+def _rank_better(before: int | None, after: int | None) -> int:
+    """-1 regressed, 0 unchanged, +1 improved (None = not retrieved, worst)."""
+    if before == after:
+        return 0
+    if after is None:
+        return -1
+    if before is None:
+        return 1
+    return 1 if after < before else -1
+
+
+def _verdict(signals: Sequence[int]) -> str:
+    if any(s > 0 for s in signals) and any(s < 0 for s in signals):
+        return "mixed"
+    if any(s > 0 for s in signals):
+        return "improved"
+    if any(s < 0 for s in signals):
+        return "regressed"
+    return "unchanged"
+
+
+def _title_only_hits(evaluations: Sequence[QueryEvaluation]) -> dict[str, Any]:
+    """Distinct retrieved chunks whose heading path is a single level (the
+    document title alone) and that match no label: the title-only artefact as
+    it shows up in results. Measured over the top-5 and over all hits."""
+    all_hits = {(h.document, h.chunk_index) for e in evaluations for h, m in zip(e.hits, e.matched) if len(h.headings) == 1 and not m}
+    top5 = {(h.document, h.chunk_index) for e in evaluations for h, m in zip(e.hits[:5], e.matched[:5]) if len(h.headings) == 1 and not m}
+    queries_top5 = sum(1 for e in evaluations if any(len(h.headings) == 1 and not m for h, m in zip(e.hits[:5], e.matched[:5])))
+    return {"distinct_chunks_in_all_hits": len(all_hits), "distinct_chunks_in_top5": len(top5), "queries_with_one_in_top5": queries_top5}
+
+
+def compare_results(before: dict[str, Any], after: dict[str, Any], k_detail: int = 5) -> dict[str, Any]:
+    check_comparable(before, after)
+    ev_before = {e.query_id: e for e in evaluations_from_results(before)}
+    ev_after = {e.query_id: e for e in evaluations_from_results(after)}
+    if set(ev_before) != set(ev_after):
+        raise NotComparableError(f"query ids differ: {sorted(set(ev_before) ^ set(ev_after))}")
+
+    def run_summary(r: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "label": r["run"]["label"], "timestamp": r["run"]["timestamp"], "git_commit": r["provenance"]["git_commit"],
+            "uncommitted_files": r["provenance"]["uncommitted_files"], "chunking": r["provenance"]["chunking"],
+            "total_chunks": sum(d["chunk_count"] for d in r["provenance"]["corpus"]),
+        }
+
+    metrics: dict[str, Any] = {}
+    for group, block_a in after["metrics"].items():
+        block_b = before["metrics"].get(group)
+        if block_b is None:
+            continue
+        metrics[group] = {"queries": block_a["queries"], "at_k": {}}
+        for k, vals in block_a["at_k"].items():
+            metrics[group]["at_k"][k] = {
+                m: {"before": block_b["at_k"][k][m], "after": vals[m], "delta": vals[m] - block_b["at_k"][k][m]}
+                for m in METRIC_NAMES
+            }
+
+    latency = {}
+    for pass_name in ("top_k_request", "top_5_reference"):
+        la, lb = after["latency"][pass_name], before["latency"][pass_name]
+        latency[pass_name] = {
+            stat: {"before": lb.get(stat), "after": la.get(stat), "delta": (la[stat] - lb[stat]) if stat in la and stat in lb else None}
+            for stat in ("median_ms", "p95_ms", "max_ms")
+        }
+
+    queries = []
+    for qid in sorted(ev_before):
+        b, a = ev_before[qid], ev_after[qid]
+        row: dict[str, Any] = {"query_id": qid, "query_type": a.query_type,
+                               "top1_score": {"before": b.hits[0].score if b.hits else None, "after": a.hits[0].score if a.hits else None}}
+        if a.has_labels:
+            rb, ra = b.first_relevant_rank(), a.first_relevant_rank()
+            recb, reca = b.metrics_at(k_detail)["section_recall"], a.metrics_at(k_detail)["section_recall"]
+            precb, preca = b.metrics_at(k_detail)["chunk_precision"], a.metrics_at(k_detail)["chunk_precision"]
+            row.update({
+                "first_relevant_rank": {"before": rb, "after": ra},
+                f"section_recall_at_{k_detail}": {"before": recb, "after": reca},
+                f"chunk_precision_at_{k_detail}": {"before": precb, "after": preca},
+                "verdict": _verdict([_rank_better(rb, ra), (reca > recb) - (reca < recb), (preca > precb) - (preca < precb)]),
+            })
+        else:
+            row["verdict"] = "out_of_corpus"
+        queries.append(row)
+
+    fb = {f["query_id"] for f in before["failures"]}
+    fa = {f["query_id"] for f in after["failures"]}
+    chunk_counts = []
+    before_counts = {d["filename"]: d["chunk_count"] for d in before["provenance"]["corpus"]}
+    for d in after["provenance"]["corpus"]:
+        chunk_counts.append({"filename": d["filename"], "before": before_counts.get(d["filename"]), "after": d["chunk_count"]})
+
+    return {
+        "before": run_summary(before),
+        "after": run_summary(after),
+        "k_detail": k_detail,
+        "metrics": metrics,
+        "latency": latency,
+        "queries": queries,
+        "verdict_counts": {v: sum(1 for q in queries if q["verdict"] == v) for v in ("improved", "regressed", "mixed", "unchanged", "out_of_corpus")},
+        "failures": {"before_only": sorted(fb - fa), "after_only": sorted(fa - fb), "both": sorted(fa & fb)},
+        "chunk_counts": chunk_counts,
+        "title_only_hits": {"before": _title_only_hits(list(ev_before.values())), "after": _title_only_hits(list(ev_after.values()))},
+    }
+
+
+def _delta(d: dict[str, Any], digits: int = 3) -> str:
+    if d["before"] is None or d["after"] is None:
+        return f"{_f(d['before'], digits)} → {_f(d['after'], digits)}"
+    sign = "+" if d["delta"] > 0 else ""
+    return f"{_f(d['before'], digits)} → {_f(d['after'], digits)} ({sign}{d['delta']:.{digits}f})"
+
+
+def render_comparison(cmp: dict[str, Any]) -> str:
+    b, a = cmp["before"], cmp["after"]
+    lines: list[str] = []
+    add = lines.append
+    add(f"# Retrieval comparison — {b['label']} → {a['label']}")
+    add("")
+    add("Same corpus bytes, queries file, model fingerprint and evaluation configuration (verified before comparing). Only the code and the chunking algorithm differ.")
+    add("")
+    add("| | before | after |")
+    add("|---|---|---|")
+    add(f"| run | `{b['label']}` ({b['timestamp']}) | `{a['label']}` ({a['timestamp']}) |")
+    add(f"| commit | `{b['git_commit'][:12]}`{' + uncommitted' if b['uncommitted_files'] else ''} | `{a['git_commit'][:12]}`{' + uncommitted' if a['uncommitted_files'] else ''} |")
+    add(f"| chunking | `{b['chunking']}` | `{a['chunking']}` |")
+    add(f"| total chunks | {b['total_chunks']} | {a['total_chunks']} |")
+    add("")
+    add("## Chunk counts per document")
+    add("")
+    add("| file | before | after |")
+    add("|---|---|---|")
+    for c in cmp["chunk_counts"]:
+        add(f"| {c['filename']} | {c['before']} | {c['after']} |")
+    add("")
+    t = cmp["title_only_hits"]
+    add("## Title-only chunks among retrieved hits")
+    add("")
+    add("Chunks whose heading path is a single level and that match no label (the artefact being measured).")
+    add("")
+    add("| | before | after |")
+    add("|---|---|---|")
+    for key, title in (("distinct_chunks_in_all_hits", "distinct such chunks in any top-50 list"), ("distinct_chunks_in_top5", "distinct such chunks in a top-5"), ("queries_with_one_in_top5", "queries with one in their top-5")):
+        add(f"| {title} | {t['before'][key]} | {t['after'][key]} |")
+    add("")
+    add("## Metrics (before → after, delta)")
+    add("")
+    for metric, title in (("hit_rate", "Hit Rate@K"), ("section_recall", "Section-level Recall@K"), ("chunk_precision", "Chunk-level Precision@K"), ("mrr", "MRR@K")):
+        add(f"### {title}")
+        add("")
+        ks = list(next(iter(cmp["metrics"].values()))["at_k"]) if cmp["metrics"] else []
+        add("| type | n | " + " | ".join(f"K={k}" for k in ks) + " |")
+        add("|---|---|" + "|".join("---" for _ in ks) + "|")
+        for group, block in cmp["metrics"].items():
+            add(f"| {group} | {block['queries']} | " + " | ".join(_delta(block["at_k"][k][metric]) for k in ks) + " |")
+        add("")
+    add("## Latency (same host required for this to mean anything)")
+    add("")
+    add("| pass | median | p95 | max |")
+    add("|---|---|---|---|")
+    for pass_name, row in cmp["latency"].items():
+        add(f"| {pass_name} | " + " | ".join(_delta(row[s], 1) + " ms" for s in ("median_ms", "p95_ms", "max_ms")) + " |")
+    add("")
+    kd = cmp["k_detail"]
+    vc = cmp["verdict_counts"]
+    add(f"## Per-query changes (first relevant rank, section recall@{kd}, chunk precision@{kd})")
+    add("")
+    add(f"Improved {vc['improved']}, regressed {vc['regressed']}, mixed {vc['mixed']}, unchanged {vc['unchanged']}; {vc['out_of_corpus']} out-of-corpus queries (top-1 score only).")
+    add("")
+    add(f"| query | type | first relevant rank | section recall@{kd} | chunk precision@{kd} | top-1 score | verdict |")
+    add("|---|---|---|---|---|---|---|")
+    for q in cmp["queries"]:
+        if q["verdict"] == "out_of_corpus":
+            add(f"| {q['query_id']} | {q['query_type']} | — | — | — | {_f(q['top1_score']['before'])} → {_f(q['top1_score']['after'])} | out-of-corpus |")
+            continue
+        fr = q["first_relevant_rank"]
+        add(f"| {q['query_id']} | {q['query_type']} | {fr['before']} → {fr['after']} | "
+            f"{_f(q[f'section_recall_at_{kd}']['before'], 2)} → {_f(q[f'section_recall_at_{kd}']['after'], 2)} | "
+            f"{_f(q[f'chunk_precision_at_{kd}']['before'], 2)} → {_f(q[f'chunk_precision_at_{kd}']['after'], 2)} | "
+            f"{_f(q['top1_score']['before'])} → {_f(q['top1_score']['after'])} | {q['verdict']} |")
+    add("")
+    f = cmp["failures"]
+    add("## Failure set (hit_rate@1 = 0 or section_recall@5 < 1)")
+    add("")
+    add(f"- fixed (before only): {', '.join(f['before_only']) or 'none'}")
+    add(f"- new (after only): {', '.join(f['after_only']) or 'none'}")
+    add(f"- persisting: {', '.join(f['both']) or 'none'}")
+    add("")
+    return "\n".join(lines)

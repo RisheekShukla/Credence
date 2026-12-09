@@ -8,6 +8,7 @@ back as dicts (the pool sets `dict_row`) and are mapped to small dataclasses.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -36,6 +37,7 @@ class NewDocument:
     byte_size: int
     page_count: int
     chunking: dict[str, int]
+    chunker_version: str
     skipped_pages: list[dict[str, Any]]
     ocr_flagged_pages: list[int]
     model_name: str
@@ -65,6 +67,7 @@ class DocumentRecord:
     page_count: int
     chunk_count: int
     chunking: dict[str, int]
+    chunker_version: str
     skipped_pages: list[dict[str, Any]]
     ocr_flagged_pages: list[int]
     model_name: str
@@ -89,7 +92,7 @@ class ChunkRecord:
 
 
 _DOCUMENT_COLUMNS = (
-    "id, sha256, filename, byte_size, page_count, chunk_count, chunking, skipped_pages, "
+    "id, sha256, filename, byte_size, page_count, chunk_count, chunking, chunker_version, skipped_pages, "
     "ocr_flagged_pages, model_name, model_revision, model_fingerprint, embedding_dimension, created_at"
 )
 
@@ -162,13 +165,13 @@ def insert_document_with_chunks(
         with conn.transaction():
             row = conn.execute(
                 "INSERT INTO documents (sha256, filename, byte_size, page_count, chunk_count, "
-                " chunking, skipped_pages, ocr_flagged_pages, model_name, model_revision, "
+                " chunking, chunker_version, skipped_pages, ocr_flagged_pages, model_name, model_revision, "
                 " model_fingerprint, embedding_dimension) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 f"RETURNING {_DOCUMENT_COLUMNS}",
                 (
                     document.sha256, document.filename, document.byte_size, document.page_count,
-                    len(chunks), Jsonb(document.chunking), Jsonb(document.skipped_pages),
+                    len(chunks), Jsonb(document.chunking), document.chunker_version, Jsonb(document.skipped_pages),
                     list(document.ocr_flagged_pages), document.model_name, document.model_revision,
                     document.model_fingerprint, document.embedding_dimension,
                 ),
@@ -192,6 +195,27 @@ def insert_document_with_chunks(
             raise DuplicateDocumentError(document.sha256) from exc
         raise
     return _document(row)
+
+
+def find_documents_by_sha256s(conn: psycopg.Connection, sha256s: Sequence[str]) -> list[DocumentRecord]:
+    """Documents whose PDF hash is in `sha256s`, in filename order."""
+    rows = conn.execute(
+        f"SELECT {_DOCUMENT_COLUMNS} FROM documents WHERE sha256 = ANY(%s) ORDER BY filename, id",
+        (list(sha256s),),
+    ).fetchall()
+    return [_document(r) for r in rows]
+
+
+def delete_documents_by_sha256s(conn: psycopg.Connection, sha256s: Sequence[str]) -> list[DocumentRecord]:
+    """Delete exactly the documents whose hash is in `sha256s` (chunks cascade),
+    in one transaction. Scoped by content hash on purpose: it can only ever
+    remove documents the caller holds the bytes of, never anything else."""
+    with conn.transaction():
+        rows = conn.execute(
+            f"DELETE FROM documents WHERE sha256 = ANY(%s) RETURNING {_DOCUMENT_COLUMNS}",
+            (list(sha256s),),
+        ).fetchall()
+    return [_document(r) for r in rows]
 
 
 # --- Retrieval ------------------------------------------------------------------------------

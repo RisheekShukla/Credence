@@ -164,6 +164,34 @@ def test_overlap_never_crosses_a_heading(tok) -> None:
             assert sources(chunk, "overlap") == []
 
 
+def test_title_merges_into_the_first_subsection_in_token_mode(tok) -> None:
+    pages = [make_page(1, [("Refunds", 24.0), ("Sale items", 18.0), (SENTENCES, BODY), ("Excluded", 18.0), (SENTENCES, BODY)])]
+
+    result = run(tok, pages, target=20, max_tokens=24, overlap=4)
+
+    paths = [[h.text for h in c.heuristic_headings] for c in result.chunks]
+    assert ["Refunds"] not in paths  # no title-only chunk
+    assert paths[0] == ["Refunds", "Sale items"] and result.chunks[0].text.startswith("Refunds\nSale items\n")
+    assert all(c.token_count == tok.count(c.text) <= 24 for c in result.chunks)
+    assert_no_text_lost([p for p, _ in pages], result)
+
+
+def test_merged_title_that_pushes_the_section_past_the_budget_splits_and_recounts(tok) -> None:
+    """Title (2 tokens) + heading (2) + 16 tokens of body = 20 content tokens,
+    but the budget is 14: the merged section must be cut, every piece
+    recounted whole, the title kept with the first piece only."""
+    pages = [make_page(1, [("Refunds", 24.0), ("Sale items", 18.0), (SENTENCES, BODY)])]
+
+    result = run(tok, pages, target=12, max_tokens=16, overlap=2)
+
+    assert len(result.chunks) >= 2
+    assert result.chunks[0].text.startswith("Refunds\nSale items\n")
+    assert all(c.token_count == tok.count(c.text) <= 16 for c in result.chunks)
+    assert all([h.text for h in c.heuristic_headings] == ["Refunds", "Sale items"] for c in result.chunks)
+    assert sum("Refunds\n" in c.text for c in result.chunks) == 1
+    assert_no_text_lost([p for p, _ in pages], result)
+
+
 def test_zero_overlap(tok) -> None:
     pages = [make_page(1, [(SENTENCES, BODY)] * 6)]
 

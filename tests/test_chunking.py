@@ -192,6 +192,140 @@ def test_headings_detected_by_font_size_with_nesting() -> None:
     assert page[0].text[section_one.start : section_one.end] == "Section 1"
 
 
+# --- Heading-only sections (chunker version 2) -------------------------------------------
+
+
+def test_title_followed_directly_by_a_subheading_opens_the_subsections_first_chunk() -> None:
+    """The corpus shape: a level-1 title, then immediately a level-2 heading.
+    Version 1 made the title its own chunk; now it opens the first chunk of 1.1."""
+    page = make_page(
+        1,
+        [
+            ("Credence Lending Policy Manual, Part 1", 24.0),
+            ("1.1 Minimum Age", 18.0),
+            ("Applicants must be at least 21 years old.", BODY),
+            ("1.2 Tenure", 18.0),
+            ("Six months with the current employer.", BODY),
+        ],
+    )
+
+    result = run([page])
+
+    assert [heading_texts(c) for c in result.chunks] == [
+        ["Credence Lending Policy Manual, Part 1", "1.1 Minimum Age"],
+        ["Credence Lending Policy Manual, Part 1", "1.2 Tenure"],
+    ]
+    first = result.chunks[0]
+    assert first.text == "Credence Lending Policy Manual, Part 1\n1.1 Minimum Age\nApplicants must be at least 21 years old."
+    title = sources(first, "body")[0]
+    assert page[0].text[title.start : title.end] == "Credence Lending Policy Manual, Part 1"
+    assert result.chunks[1].text.startswith("1.2 Tenure")
+    assert_no_text_lost([page[0]], result)
+
+
+def test_nested_heading_chain_folds_into_the_first_section_with_body() -> None:
+    page = make_page(
+        1,
+        [
+            ("Part A", 30.0),
+            ("Chapter 1", 24.0),
+            ("1.1 Scope", 18.0),
+            ("This policy applies to every unsecured personal loan.", BODY),
+        ],
+    )
+
+    result = run([page])
+
+    (chunk,) = result.chunks
+    assert heading_texts(chunk) == ["Part A", "Chapter 1", "1.1 Scope"]
+    assert chunk.text == "Part A\nChapter 1\n1.1 Scope\nThis policy applies to every unsecured personal loan."
+    assert [h.level for h in chunk.heuristic_headings] == [1, 2, 3]
+
+
+def test_multiline_title_merges_as_one_heading() -> None:
+    """A wrapped title (two large-font lines in one block) is a single heading
+    unit after `_detect_headings`; the merge treats it as one heading-only
+    section, and HeadingRef.text keeps the line break of the source."""
+    title_1, title_2, heading, body = "Credence Lending Policy Manual, Part 1: Personal Loan", "Eligibility Policy", "1.1 Age", (WORDS * 2).strip()
+    text = "\n".join([title_1, title_2, heading, body])
+    a, b, c = len(title_1), len(title_1) + 1 + len(title_2), len(title_1) + len(title_2) + 2 + len(heading)
+    layout = PageLayout(
+        1,
+        (
+            LayoutLine(0, a, 24.0, 0),
+            LayoutLine(a + 1, b, 24.0, 0),  # same block, same size: wrapped heading
+            LayoutLine(b + 1, c, 18.0, 1),
+            LayoutLine(c + 1, len(text), BODY, 2),
+        ),
+    )
+    page = PageText(1, text, False)
+
+    result = chunk_pages([page], ChunkingConfig(), {1: layout})
+
+    (chunk,) = result.chunks
+    assert heading_texts(chunk) == ["Credence Lending Policy Manual, Part 1: Personal Loan\nEligibility Policy", "1.1 Age"]
+    assert chunk.text == text
+    assert_no_text_lost([page], result)
+
+
+def test_empty_section_followed_by_a_sibling_is_not_merged() -> None:
+    """1.2 has no body and 1.3 is a sibling, not a child: merging them would put
+    1.2's heading under 1.3's content. It stays its own chunk."""
+    page = make_page(
+        1,
+        [
+            ("1.1 Age", 18.0),
+            ("Applicants must be at least 21 years old on the application date.", BODY),
+            ("1.2 Reserved", 18.0),
+            ("1.3 Tenure", 18.0),
+            ("Six months with the current employer are required.", BODY),
+        ],
+    )
+
+    result = run([page])
+
+    assert [(heading_texts(c), c.text) for c in result.chunks] == [
+        (["1.1 Age"], "1.1 Age\nApplicants must be at least 21 years old on the application date."),
+        (["1.2 Reserved"], "1.2 Reserved"),
+        (["1.3 Tenure"], "1.3 Tenure\nSix months with the current employer are required."),
+    ]
+
+
+def test_heading_only_section_before_an_outer_heading_or_at_the_end_stays_standalone() -> None:
+    page = make_page(
+        1,
+        [
+            ("Part A", 24.0),
+            ("1.1 Age", 18.0),
+            ("Applicants must be at least 21 years old on the application date.", BODY),
+            ("1.2 Reserved", 18.0),  # followed by a level-1 heading: not nested, not merged
+            ("Part B", 24.0),  # title with nothing after it: stays standalone
+        ],
+    )
+
+    result = run([page])
+
+    assert [(heading_texts(c), c.text) for c in result.chunks] == [
+        (["Part A", "1.1 Age"], "Part A\n1.1 Age\nApplicants must be at least 21 years old on the application date."),
+        (["Part A", "1.2 Reserved"], "1.2 Reserved"),
+        (["Part B"], "Part B"),
+    ]
+    assert_no_text_lost([page[0]], result)
+
+
+def test_merged_section_longer_than_the_limit_still_splits_within_the_limit() -> None:
+    page = make_page(1, [("Part A", 24.0), ("1.1 Rules", 18.0), (WORDS * 6, BODY)])
+
+    result = run([page], max_chars=200, overlap_chars=40)
+
+    assert len(result.chunks) > 1
+    assert result.chunks[0].text.startswith("Part A\n1.1 Rules\n")
+    assert all(len(c.text) <= 200 for c in result.chunks)
+    assert all(heading_texts(c) == ["Part A", "1.1 Rules"] for c in result.chunks)
+    assert not sources(result.chunks[0], "overlap") and sources(result.chunks[1], "overlap")
+    assert_no_text_lost([page[0]], result)
+
+
 def test_uniform_font_produces_no_headings() -> None:
     page = make_page(1, [("Chapter 1", BODY), ("Some body text.", BODY), ("Scope", BODY)])
 

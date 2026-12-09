@@ -42,7 +42,7 @@ def mix(*parts: tuple[int, float], dim: int = 384) -> np.ndarray:
 def store(conn: psycopg.Connection, sha: str, vectors: list[np.ndarray], fingerprint: str = FAKE_FP, filename: str = "x.pdf") -> uuid.UUID:
     doc = NewDocument(
         sha256=sha, filename=filename, byte_size=1, page_count=1,
-        chunking={"target_tokens": 400, "max_tokens": 480, "overlap_tokens": 50},
+        chunking={"target_tokens": 400, "max_tokens": 480, "overlap_tokens": 50}, chunker_version="2",
         skipped_pages=[], ocr_flagged_pages=[], model_name="fake", model_revision=None,
         model_fingerprint=fingerprint, embedding_dimension=384,
     )

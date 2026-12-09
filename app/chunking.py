@@ -24,6 +24,16 @@ shortened, never truncated by the model.
 
 Headings are a best-effort font-size heuristic (see `heuristic_headings`);
 they are never inferred from text patterns and never guaranteed.
+
+Sections. Every detected heading starts a section, and chunks never span two
+sections. A section that holds nothing but headings (a document title
+immediately followed by its first sub-heading, say) is not chunked on its own:
+it is merged into the next section when that section is nested under it, so
+the title text opens the first chunk of the first sub-section instead of being
+a 15-20-token chunk of its own (`_merge_heading_only_sections`, chunker
+version 2). A heading-only section followed by a sibling or a higher-level
+heading, or ending the document, stays standalone: nothing unrelated is ever
+merged. config.CHUNKER_VERSION names the algorithm for stored documents.
 """
 
 from collections import Counter
@@ -230,7 +240,7 @@ def chunk_pages(
     units, headings = _detect_headings(units, texts)
 
     chunks: list[Chunk] = []
-    for path, section_units in _sections(units, headings):
+    for path, section_units in _merge_heading_only_sections(_sections(units, headings), headings):
         if isinstance(config, TokenChunkingConfig):
             assert tokenizer is not None
             chunks.extend(
@@ -406,6 +416,40 @@ def _sections(
     if current:
         sections.append((path, current))
     return sections
+
+
+_Section = tuple[tuple[HeadingRef, ...], list[_Unit]]
+
+
+def _merge_heading_only_sections(
+    sections: Sequence[_Section], headings: Mapping[int, HeadingRef]
+) -> list[_Section]:
+    """Fold a section made only of heading lines into the section that follows
+    it, provided that section is nested under it (its heading path extends the
+    heading-only section's path). Chains fold in turn: Part > Chapter > 1.1 all
+    land in 1.1's first chunk. A heading-only section followed by a sibling or
+    an outer heading, or by nothing, is kept as it is.
+
+    The merged units keep their own offsets, so every invariant about source
+    coverage and traceability holds unchanged; only the section boundaries
+    move, and only inward, never across unrelated sections."""
+    merged: list[_Section] = []
+    pending: _Section | None = None  # heading-only section waiting for a nested successor
+    for path, units in sections:
+        if pending is not None:
+            pending_path, pending_units = pending
+            if len(path) > len(pending_path) and path[: len(pending_path)] == pending_path:
+                units = pending_units + units
+            else:
+                merged.append(pending)
+            pending = None
+        if all(unit.uid in headings for unit in units):
+            pending = (path, units)
+        else:
+            merged.append((path, units))
+    if pending is not None:
+        merged.append(pending)
+    return merged
 
 
 # --- Chunk assembly ----------------------------------------------------------------

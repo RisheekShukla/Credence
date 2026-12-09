@@ -8,11 +8,16 @@ import pytest
 from app.retrieval_eval import (
     Hit,
     Label,
+    NotComparableError,
     QueryEvaluation,
     aggregate,
+    check_comparable,
+    compare_results,
+    evaluations_from_results,
     failures,
     latency_stats,
     matches,
+    render_comparison,
     render_markdown,
     score_summary,
     threshold_analysis,
@@ -229,3 +234,125 @@ def test_markdown_report_renders_every_section() -> None:
         assert heading in md, heading
     assert "| 0.50 |" in md and "| 0.51 |" not in md  # 0.05-step table in markdown, full grid in JSON
     assert not math.isnan(float(results["metrics"]["all_in_corpus"]["at_k"]["5"]["mrr"]))
+
+
+# --- comparing two runs ----------------------------------------------------------------------------
+
+TITLE3 = "Credence Lending Policy Manual, Part 3"
+
+
+def raw_hit(rank: int, score: float, document: str, headings: list[str], matched: list[Label], idx: int = 0) -> dict:
+    return {"rank": rank, "score": score, "chunk_id": f"{document}-{idx}", "document": document, "chunk_index": idx,
+            "headings": headings, "matched_sections": [{"document": l.document, "section": l.section} for l in matched]}
+
+
+def results_doc(label: str, queries: list[dict], chunk_counts=(7, 7), commit="abc", latency=(30.0, 40.0), **overrides) -> dict:
+    """A results.json-shaped dict built from raw queries, the way the runner writes it."""
+    evals = evaluations_from_results({"queries": queries})
+    doc = {
+        "run": {"label": label, "timestamp": "2026-12-09T00:00:00+00:00", "query_count": len(queries)},
+        "config": {"base_url": "http://x", "top_k": 50, "k_values": [1, 5], "threshold_grid": {"start": 0, "stop": 1, "step": 0.01},
+                   "queries_file": "q.json", "coverage_k": 5, "irrelevant_k": 5,
+                   "intended_chunking": {"target_tokens": 400, "max_tokens": 480, "overlap_tokens": 50}},
+        "provenance": {"git_commit": commit, "uncommitted_files": [],
+                       "model": {"name": "m", "revision": "r", "fingerprint": "f", "dimension": 384},
+                       "chunking": {"target_tokens": 400, "max_tokens": 480, "overlap_tokens": 50},
+                       "queries_sha256": "q", "corpus_sha256": "c",
+                       "corpus": [{"filename": "01.pdf", "chunk_count": chunk_counts[0]}, {"filename": "03.pdf", "chunk_count": chunk_counts[1]}]},
+        "metrics": aggregate(evals, ks=(1, 5)),
+        "latency": {"top_k_request": latency_stats(list(latency)), "top_5_reference": latency_stats([20, 25])},
+        "failures": failures(evals),
+        "queries": queries,
+    }
+    for dotted, value in overrides.items():
+        target = doc
+        *path, last = dotted.split(".")
+        for p in path:
+            target = target[p]
+        target[last] = value
+    return doc
+
+
+def before_after() -> tuple[dict, dict]:
+    before = [
+        {"id": "q1", "type": "direct", "labels": [{"document": DOC3, "section": S32.section}],
+         "hits": [raw_hit(1, 0.80, DOC3, [TITLE3], [], 1), raw_hit(2, 0.78, DOC3, [TITLE3, S32.section], [S32], 3), raw_hit(3, 0.5, DOC1, ["T1", "1.1 Age"], [], 2)]},
+        {"id": "q2", "type": "direct", "labels": [{"document": DOC3, "section": S31.section}],
+         "hits": [raw_hit(1, 0.85, DOC3, [TITLE3, S31.section], [S31], 2), raw_hit(2, 0.6, DOC3, [TITLE3], [], 1)]},
+        {"id": "q3", "type": "multi_section", "labels": [{"document": DOC3, "section": S31.section}, {"document": DOC3, "section": S32.section}],
+         "hits": [raw_hit(1, 0.8, DOC3, [TITLE3, S31.section], [S31], 2), raw_hit(2, 0.7, DOC3, [TITLE3, S32.section], [S32], 3)]},
+        {"id": "q9", "type": "out_of_corpus", "labels": [], "hits": [raw_hit(1, 0.45, DOC1, ["T1"], [], 1)]},
+    ]
+    after = [
+        {"id": "q1", "type": "direct", "labels": before[0]["labels"],
+         "hits": [raw_hit(1, 0.79, DOC3, [TITLE3, S32.section], [S32], 1), raw_hit(2, 0.5, DOC1, ["T1", "1.1 Age"], [], 1)]},  # title chunk gone: improved
+        {"id": "q2", "type": "direct", "labels": before[1]["labels"],
+         "hits": [raw_hit(1, 0.86, DOC3, [TITLE3, S31.section], [S31], 1)]},  # unchanged rank/recall/precision
+        {"id": "q3", "type": "multi_section", "labels": before[2]["labels"],
+         "hits": [raw_hit(1, 0.8, DOC3, [TITLE3, S31.section], [S31], 1), raw_hit(2, 0.7, DOC1, ["T1", "1.1 Age"], [], 1)]},  # 3.2 lost: regressed
+        {"id": "q9", "type": "out_of_corpus", "labels": [], "hits": [raw_hit(1, 0.44, DOC1, ["T1", "1.1 Age"], [], 1)]},
+    ]
+    return (results_doc("before", before, chunk_counts=(7, 7), commit="aaa"),
+            results_doc("after", after, chunk_counts=(6, 6), commit="bbb", latency=(28.0, 35.0), **{"provenance.chunking": {"target_tokens": 400, "max_tokens": 480, "overlap_tokens": 50, "chunker_version": "2"}}))
+
+
+@pytest.mark.parametrize("field,value", [
+    ("provenance.corpus_sha256", "other"),
+    ("provenance.queries_sha256", "other"),
+    ("provenance.model.fingerprint", "other"),
+    ("config.k_values", [1, 3, 5]),
+    ("config.intended_chunking", {"target_tokens": 300, "max_tokens": 480, "overlap_tokens": 50}),
+])
+def test_runs_with_different_corpus_queries_model_or_config_are_not_comparable(field, value) -> None:
+    before, after = before_after()
+    target = after
+    *path, last = field.split(".")
+    for p in path:
+        target = target[p]
+    target[last] = value
+
+    with pytest.raises(NotComparableError, match=field.split(".")[-1]):
+        check_comparable(before, after)
+    with pytest.raises(NotComparableError):
+        compare_results(before, after)
+
+
+def test_different_commit_and_chunker_version_are_comparable() -> None:
+    before, after = before_after()
+    check_comparable(before, after)  # no raise: that difference is the point of comparing
+    assert compare_results(before, after)["after"]["chunking"]["chunker_version"] == "2"
+
+
+def test_comparison_reports_deltas_verdicts_failures_and_title_only_hits() -> None:
+    before, after = before_after()
+
+    cmp = compare_results(before, after)
+
+    by_id = {q["query_id"]: q for q in cmp["queries"]}
+    assert by_id["q1"]["verdict"] == "improved" and by_id["q1"]["first_relevant_rank"] == {"before": 2, "after": 1}
+    assert by_id["q2"]["verdict"] == "unchanged"
+    assert by_id["q3"]["verdict"] == "regressed" and by_id["q3"]["section_recall_at_5"] == {"before": 1.0, "after": 0.5}
+    assert by_id["q9"]["verdict"] == "out_of_corpus" and by_id["q9"]["top1_score"] == {"before": 0.45, "after": 0.44}
+    assert cmp["verdict_counts"] == {"improved": 1, "regressed": 1, "mixed": 0, "unchanged": 1, "out_of_corpus": 1}
+
+    k5 = cmp["metrics"]["all_in_corpus"]["at_k"]["5"]
+    assert k5["section_recall"]["before"] == 1.0 and k5["section_recall"]["after"] == pytest.approx(0.8333, abs=1e-3)
+    assert k5["section_recall"]["delta"] == pytest.approx(k5["section_recall"]["after"] - 1.0)
+    assert cmp["metrics"]["all_in_corpus"]["at_k"]["1"]["hit_rate"] == {"before": pytest.approx(2 / 3), "after": 1.0, "delta": pytest.approx(1 / 3)}
+    assert cmp["latency"]["top_k_request"]["median_ms"] == {"before": 35.0, "after": 31.5, "delta": -3.5}
+    assert cmp["failures"] == {"before_only": ["q1"], "after_only": ["q3"], "both": []}
+    assert cmp["chunk_counts"] == [{"filename": "01.pdf", "before": 7, "after": 6}, {"filename": "03.pdf", "before": 7, "after": 6}]
+    assert cmp["before"]["total_chunks"] == 14 and cmp["after"]["total_chunks"] == 12
+    # title-only artefact: before, DOC3's title chunk (index 1) and DOC1's title chunk (q9) appear; after, none
+    assert cmp["title_only_hits"]["before"] == {"distinct_chunks_in_all_hits": 2, "distinct_chunks_in_top5": 2, "queries_with_one_in_top5": 3}
+    assert cmp["title_only_hits"]["after"] == {"distinct_chunks_in_all_hits": 0, "distinct_chunks_in_top5": 0, "queries_with_one_in_top5": 0}
+
+
+def test_comparison_markdown_renders_every_section() -> None:
+    before, after = before_after()
+    md = render_comparison(compare_results(before, after))
+
+    for heading in ("# Retrieval comparison — before → after", "## Chunk counts per document", "## Title-only chunks among retrieved hits",
+                    "### Section-level Recall@K", "### Chunk-level Precision@K", "## Latency", "## Per-query changes", "## Failure set",
+                    "| q1 | direct | 2 → 1 |", "improved", "regressed", "fixed (before only): q1", "new (after only): q3"):
+        assert heading in md, heading

@@ -61,6 +61,15 @@ this multiple of the document's dominant (body) font size."""
 HEADING_MAX_CHARS: Final[int] = 120
 """Heading candidates longer than this are treated as body text."""
 
+CHUNKER_VERSION: Final[str] = "2"
+"""Names the chunking algorithm, stored with every ingested document so a
+re-ingest can be told apart from stale rows (the config triple alone cannot:
+the same PDF with the same target/max/overlap may chunk differently).
+  1  every detected heading started its own section; a title followed directly
+     by a sub-heading became a title-only chunk.
+  2  heading-only sections are merged into the nested section that follows
+     them (app/chunking.py: _merge_heading_only_sections)."""
+
 # --- Embeddings (Phase 3A: model foundation, not yet exposed by the API) ----------
 EMBEDDING_MODEL_NAME: Final[str] = "BAAI/bge-small-en-v1.5"
 EMBEDDING_MODEL_REVISION: Final[str] = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"

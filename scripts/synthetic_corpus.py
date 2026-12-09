@@ -1,11 +1,19 @@
-"""Build the synthetic lending-policy corpus as PDFs and ingest it.
+"""Build the synthetic lending-policy corpus as PDFs, ingest it, or reset it.
 
-    python scripts/synthetic_corpus.py build                  # data/synthetic/corpus/*.txt -> pdf/*.pdf
+    python scripts/synthetic_corpus.py build                   # data/synthetic/corpus/*.txt -> pdf/*.pdf
     python scripts/synthetic_corpus.py ingest [--base-url URL] # POST each PDF to /documents/ingest
+    python scripts/synthetic_corpus.py reset [--delete]        # remove the stored corpus documents (dry run by default)
 
 The PDFs are byte-deterministic (fixed /ID, no timestamps), so rebuilding
 produces identical files and re-running `ingest` is a no-op: the server's
 SHA-256 duplicate check answers created=false instead of storing a copy.
+
+That same check means a changed chunking algorithm never re-chunks a stored
+PDF by itself. `reset` deletes the stored rows for exactly the eight corpus
+PDFs, found by the SHA-256 of the local files (never by name or id), so the
+next `ingest` stores them afresh. It connects with DATABASE_URL like the app
+does, shows what it would delete, and deletes nothing without --delete. Other
+documents in the database are never touched.
 
 Source format (plain text): `# ` title, `## ` section heading, blank-line
 separated paragraphs, `| a | b |` table rows. Fictional content only.
@@ -22,8 +30,11 @@ import httpx
 import pymupdf
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
 CORPUS_DIR = ROOT / "data" / "synthetic" / "corpus"
 PDF_DIR = CORPUS_DIR / "pdf"
+EXPECTED_DOCUMENTS = 8
 
 TITLE_SIZE, HEADING_SIZE, BODY_SIZE, TABLE_SIZE = 18.0, 14.0, 10.0, 9.0
 MARGIN = 72.0
@@ -124,7 +135,56 @@ def ingest(base_url: str) -> int:
                 return 1
             body = response.json()
             state = "created" if body["created"] else "already stored"
-            print(f"{pdf.name}: {state}  document_id={body['document_id']}  chunks={body['chunk_count']}")
+            print(f"{pdf.name}: {state}  document_id={body['document_id']}  chunks={body['chunk_count']}  chunker v{body['chunker_version']}")
+    return 0
+
+
+def local_corpus_sha256s() -> dict[str, str]:
+    """sha256 -> filename for the PDFs on disk; refuses anything but the expected eight."""
+    pdfs = sorted(PDF_DIR.glob("*.pdf"))
+    if len(pdfs) != EXPECTED_DOCUMENTS:
+        raise SystemExit(f"error: expected {EXPECTED_DOCUMENTS} corpus PDFs in {PDF_DIR}, found {len(pdfs)}; run `build` first")
+    return {hashlib.sha256(p.read_bytes()).hexdigest(): p.name for p in pdfs}
+
+
+def reset(delete: bool) -> int:
+    """Delete the stored corpus documents, matched by the SHA-256 of the local
+    PDFs. Dry run unless `delete`. Refuses to delete unless every matched row
+    is one of the eight corpus hashes (guaranteed by the WHERE clause) and the
+    match is complete (all eight present), so a partial or unexpected state is
+    reported instead of acted on. One transaction; chunks cascade."""
+    import psycopg
+    from psycopg.rows import dict_row
+
+    from app.db import database_url
+    from app.repository import delete_documents_by_sha256s, find_documents_by_sha256s
+
+    by_sha = local_corpus_sha256s()
+    with psycopg.connect(database_url(), row_factory=dict_row) as conn:
+        found = find_documents_by_sha256s(conn, list(by_sha))
+        unexpected = [d for d in found if d.sha256 not in by_sha]
+        if unexpected:  # cannot happen with the WHERE clause; checked anyway before any delete
+            raise SystemExit(f"error: query returned documents outside the corpus hashes: {[str(d.id) for d in unexpected]}")
+        print(f"stored corpus documents matched by sha256: {len(found)} of {EXPECTED_DOCUMENTS}")
+        for d in found:
+            print(f"  {by_sha[d.sha256]:<40} id={d.id}  chunks={d.chunk_count}  chunker v{d.chunker_version}  sha256={d.sha256[:12]}")
+        if not found:
+            print("nothing to delete")
+            return 0
+        if len(found) != EXPECTED_DOCUMENTS:
+            print(f"error: refusing to delete a partial corpus ({len(found)} of {EXPECTED_DOCUMENTS}); "
+                  "inspect the database, or ingest the missing documents first", file=sys.stderr)
+            return 1
+        if not delete:
+            print("dry run: nothing deleted. Re-run with --delete to remove these rows (chunks cascade).")
+            return 0
+        # The SELECT above opened the transaction; the DELETE runs in it and the
+        # connection commits on clean exit, so a raise here rolls everything back.
+        deleted = delete_documents_by_sha256s(conn, list(by_sha))
+        if sorted(d.sha256 for d in deleted) != sorted(d.sha256 for d in found):
+            raise SystemExit(f"error: DELETE matched {len(deleted)} rows but the SELECT found {len(found)}; rolled back")
+        conn.commit()
+        print(f"deleted {len(deleted)} documents and their chunks in one transaction")
     return 0
 
 
@@ -134,10 +194,14 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("build", help="render data/synthetic/corpus/*.txt to pdf/")
     ing = sub.add_parser("ingest", help="POST the PDFs to a running service")
     ing.add_argument("--base-url", default="http://127.0.0.1:8000")
+    rst = sub.add_parser("reset", help="delete the stored corpus documents (matched by sha256; dry run by default)")
+    rst.add_argument("--delete", action="store_true", help="actually delete; without it only report what would go")
     args = parser.parse_args(argv)
     if args.command == "build":
         build()
         return 0
+    if args.command == "reset":
+        return reset(args.delete)
     return ingest(args.base_url)
 
 
