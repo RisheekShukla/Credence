@@ -155,3 +155,30 @@ SEARCH_MAX_TOP_K: Final[int] = 50
 SEARCH_MAX_DOCUMENT_IDS: Final[int] = 100
 """Bounds on one search. No similarity threshold is applied: it will be
 calibrated with evaluation data (data/synthetic/eval)."""
+
+# --- Keyword retrieval (Phase 8: Elasticsearch BM25, standalone) ------------------------
+ELASTICSEARCH_URL_ENV: Final[str] = "ELASTICSEARCH_URL"
+"""e.g. http://127.0.0.1:9201. OPTIONAL: unset means keyword search is not
+configured and POST /retrieval/keyword answers 503 keyword_search_unavailable.
+Set but unreachable at startup fails fast, like the database."""
+
+ELASTICSEARCH_INDEX_ENV: Final[str] = "ELASTICSEARCH_INDEX"
+ELASTICSEARCH_DEFAULT_INDEX: Final[str] = "credence_chunks"
+ELASTICSEARCH_INDEX_PREFIX: Final[str] = "credence_"
+"""Destructive index operations (scripts/index_chunks.py --recreate) refuse any
+index whose name does not start with this prefix, so a mistyped
+ELASTICSEARCH_INDEX can never delete an unrelated index on a shared node."""
+
+ELASTICSEARCH_REQUEST_TIMEOUT_SECONDS: Final[float] = 5.0
+"""Per request. Local node; a slow answer is treated as unavailable (503)."""
+
+KEYWORD_ANALYZER: Final[str] = "english"
+"""Analyzer for `text` and `headings`: standard tokenizer + lowercase +
+English possessive stripping, stop words and stemming ("fees" matches "fee").
+`text.standard` is indexed with the standard analyzer but not queried yet."""
+
+KEYWORD_SEARCH_FIELDS: Final[tuple[str, ...]] = ("text", "headings^2")
+"""multi_match fields; a heading match counts twice as much as a body match."""
+
+KEYWORD_INDEX_BATCH_SIZE: Final[int] = 500
+"""Chunks per bulk request in scripts/index_chunks.py."""

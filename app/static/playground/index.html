@@ -49,6 +49,15 @@
     </section>
 
     <section>
+      <label class="label">Strategies <span class="muted">(one request and one column each)</span></label>
+      <div class="strategies">
+        <label><input type="checkbox" id="strategy-semantic" checked> semantic · exact cosine (pgvector)</label>
+        <label><input type="checkbox" id="strategy-keyword" checked> keyword · BM25 (Elasticsearch)</label>
+      </div>
+      <div class="muted tiny">The threshold slider applies to cosine scores only; BM25 scores are unbounded and shown relative to the column's best score.</div>
+    </section>
+
+    <section>
       <div class="label-row">
         <label class="label">Documents <span class="muted">(none selected = search all)</span></label>
         <button id="docs-clear" class="link" type="button">clear</button>
@@ -73,7 +82,7 @@
     <div id="expected-vs-actual" class="panel compare hidden">
       <div class="label">Expected vs actual</div>
       <table class="compare-table">
-        <thead><tr><th>Expected section</th><th>Document</th><th>Found at rank</th><th>Score</th></tr></thead>
+        <thead id="compare-head"><!-- one "found at rank / score" pair per strategy run --></thead>
         <tbody id="compare-body"></tbody>
       </table>
     </div>

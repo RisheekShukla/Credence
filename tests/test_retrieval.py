@@ -245,7 +245,7 @@ def test_no_database_connection_is_held_during_inference(db_client: TestClient) 
 def test_search_goes_through_the_inference_gate(db_url: str, db_conn: psycopg.Connection) -> None:
     model, backend = fake_model(dim=384, max_tokens=512)
     backend.forward_delay = 0.4
-    app_ = create_app(model_loader=lambda: model, inference_gate=InferenceGate(max_waiting=0, wait_timeout=5), database=db_url)
+    app_ = create_app(model_loader=lambda: model, inference_gate=InferenceGate(max_waiting=0, wait_timeout=5), database=db_url, elasticsearch=None)
     statuses: list[int] = []
     with TestClient(app_) as client:
         threads = [threading.Thread(target=lambda: statuses.append(post_search(client, query="refund").status_code)) for _ in range(3)]

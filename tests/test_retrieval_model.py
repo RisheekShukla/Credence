@@ -23,7 +23,7 @@ QUERIES = ROOT / "data" / "synthetic" / "eval" / "queries.json"
 
 @pytest.fixture(scope="module")
 def corpus_client(db_url_module: str):
-    with TestClient(create_app(database=db_url_module)) as client:  # real model via lifespan
+    with TestClient(create_app(database=db_url_module, elasticsearch=None)) as client:  # real model via lifespan
         for pdf in sorted(PDF_DIR.glob("*.pdf")):
             r = client.post("/documents/ingest", files={"file": (pdf.name, pdf.read_bytes(), "application/pdf")})
             assert r.status_code == 200, r.text

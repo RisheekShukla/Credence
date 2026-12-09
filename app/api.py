@@ -20,6 +20,8 @@ from app.chunking import (
 )
 from app.config import (
     CHUNKER_VERSION,
+    KEYWORD_ANALYZER,
+    KEYWORD_SEARCH_FIELDS,
     DEFAULT_CHUNK_MAX_CHARS,
     DEFAULT_CHUNK_MAX_TOKENS,
     DEFAULT_CHUNK_OVERLAP_CHARS,
@@ -36,21 +38,30 @@ from app.embedding import (
     TokenizerParityError,
     shared_tokenizer,
 )
-from app.errors import DocumentNotFoundError, UnknownDocumentIdsError
+from app.errors import DocumentNotFoundError, EmptyQueryError, UnknownDocumentIdsError
 from app.extraction import PageText, extract_pages, extract_pages_with_layout
 from app.inference import InferenceGate
+from app.keyword_index import (
+    MAPPING_FINGERPRINT,
+    KeywordIndex,
+    KeywordSearchUnavailableError,
+)
 from app.repository import (
     ChunkRecord,
     DocumentRecord,
     DuplicateDocumentError,
     NewChunk,
     NewDocument,
+    StoredChunk,
     count_documents,
+    fetch_chunks_by_ids,
     find_document_by_sha,
     get_document,
     insert_document_with_chunks,
+    keyword_corpus_counts,
     list_chunks,
     list_documents,
+    missing_document_ids,
     search,
 )
 from app.schemas import (
@@ -68,6 +79,11 @@ from app.schemas import (
     HeadingRefModel,
     InferenceStatsModel,
     IngestResponse,
+    KeywordCorpusModel,
+    KeywordHitModel,
+    KeywordIndexModel,
+    KeywordSearchRequest,
+    KeywordSearchResponse,
     LimitsModel,
     ModelIdentityModel,
     ModelInfoResponse,
@@ -623,4 +639,94 @@ async def retrieval_search(request: Request, body: SearchRequest) -> SearchRespo
             )
             for i, hit in enumerate(result.hits)
         ],
+    )
+
+
+# --- Keyword retrieval (Elasticsearch BM25; PostgreSQL remains the source of truth) ------------------
+
+_KEYWORD_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
+    422: {"model": ErrorResponse, "description": "empty_query, unknown_document_ids or validation error."},
+    500: {"model": ErrorResponse},
+    503: {"model": ErrorResponse, "description": "keyword_search_unavailable (not configured / unreachable), keyword_index_missing, or database unavailable."},
+}
+
+
+def _keyword_index(request: Request) -> KeywordIndex:
+    index = request.app.state.keyword_index
+    if index is None:
+        raise KeywordSearchUnavailableError("keyword search is not configured (ELASTICSEARCH_URL unset)")
+    return index
+
+
+@router.post("/retrieval/keyword", response_model=KeywordSearchResponse, responses=_KEYWORD_ERROR_RESPONSES)
+async def retrieval_keyword(request: Request, body: KeywordSearchRequest) -> KeywordSearchResponse:
+    """Rank stored chunks by BM25 in Elasticsearch, then hydrate each hit from
+    PostgreSQL by chunk id. No embedding, no inference gate, no token budget:
+    the query is analyzed by the index's analyzer. Elasticsearch order is kept;
+    hits whose chunk is gone from PostgreSQL are dropped and counted."""
+    if not body.query.strip():
+        raise EmptyQueryError("Query is empty.")
+    index, db = _keyword_index(request), _database(request)  # the new dependency is reported first
+    ids = list(body.document_ids) if body.document_ids is not None else None
+
+    # 1. Validate the filter and count the source of truth (short read transaction).
+    def precheck():
+        with db.connection() as conn, conn.transaction():
+            missing = missing_document_ids(conn, ids) if ids is not None else []
+            return missing, (keyword_corpus_counts(conn, ids) if not missing else None)
+
+    missing, counts = await run_in_threadpool(precheck)
+    if missing:
+        raise UnknownDocumentIdsError("Unknown document ids: " + ", ".join(str(i) for i in missing) + ".")
+
+    # 2. Rank in Elasticsearch, with no database connection held. Three calls
+    #    (search, filtered count, total count) so the corpus block can say how
+    #    the index relates to PostgreSQL and what shaped the BM25 statistics.
+    def rank():
+        return index.search(body.query, body.top_k, ids), index.count(ids), index.count(None)
+
+    hits, indexed_chunks, index_total = await run_in_threadpool(rank)
+
+    # 3. Hydrate from PostgreSQL by id; keep Elasticsearch's order and scores.
+    def hydrate() -> dict:
+        with db.connection() as conn:
+            return fetch_chunks_by_ids(conn, [r.chunk_id for r in hits.ranked])
+
+    stored = await run_in_threadpool(hydrate) if hits.ranked else {}
+    results: list[KeywordHitModel] = []
+    for ranked in hits.ranked:
+        chunk: StoredChunk | None = stored.get(ranked.chunk_id)
+        if chunk is None:
+            continue  # indexed, but deleted from PostgreSQL since: stale
+        results.append(
+            KeywordHitModel(
+                rank=len(results) + 1,
+                score=ranked.score,
+                chunk_id=chunk.chunk_id,
+                document_id=chunk.document_id,
+                index=chunk.chunk_index,
+                text=chunk.text,
+                token_count=chunk.token_count,
+                page_start=chunk.page_start,
+                page_end=chunk.page_end,
+                heuristic_headings=chunk.headings,
+                segments=chunk.segments,
+                document=SearchDocumentModel(filename=chunk.filename, sha256=chunk.sha256, created_at=chunk.created_at),
+            )
+        )
+
+    return KeywordSearchResponse(
+        query=body.query,
+        top_k=body.top_k,
+        document_ids=body.document_ids,
+        index=KeywordIndexModel(name=index.index, analyzer=KEYWORD_ANALYZER, fields=list(KEYWORD_SEARCH_FIELDS), mapping_fingerprint=MAPPING_FINGERPRINT),
+        corpus=KeywordCorpusModel(
+            documents=counts.documents,
+            stored_chunks=counts.stored_chunks,
+            indexed_chunks=indexed_chunks,
+            index_total_chunks=index_total,
+            matching_hits=hits.total,
+            stale_hits_dropped=len(hits.ranked) - len(results),
+        ),
+        results=results,
     )

@@ -105,14 +105,29 @@ async def _handle_database_error(_: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(status_code=status, content=error_payload(code, "Internal database error."))
 
 
+async def _handle_keyword_search_error(_: Request, exc: Exception) -> JSONResponse:
+    # 503: not configured / unreachable / index missing (retry after fixing the
+    # deployment); 500: any other Elasticsearch failure, detail stays server-side.
+    status = getattr(exc, "status_code", 500)
+    code = getattr(exc, "code", "keyword_search_error")
+    if status == 503:
+        message = "Keyword search unavailable." if code == "keyword_search_unavailable" else "Keyword index missing; index the chunks first."
+        if "not configured" in getattr(exc, "message", ""):
+            message = "Keyword search is not configured (ELASTICSEARCH_URL unset)."
+        return JSONResponse(status_code=503, content=error_payload(code, message), headers={"Retry-After": "1"})
+    return JSONResponse(status_code=status, content=error_payload(code, "Internal keyword search error."))
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     from app.db import DatabaseError  # local: keeps app.errors import-light
     from app.embedding import EmbeddingError  # local: keeps app.errors free of numpy
+    from app.keyword_index import KeywordSearchError
 
     app.add_exception_handler(IngestionError, _handle_ingestion_error)
     app.add_exception_handler(RequestBodyTooLargeError, _handle_body_too_large)
     app.add_exception_handler(EmbeddingError, _handle_embedding_error)
     app.add_exception_handler(DatabaseError, _handle_database_error)
+    app.add_exception_handler(KeywordSearchError, _handle_keyword_search_error)
 
 
 class InvalidChunkingConfigError(IngestionError, ValueError):
@@ -130,3 +145,10 @@ class UnknownDocumentIdsError(IngestionError):
 
     status_code = 422
     code = "unknown_document_ids"
+
+
+class EmptyQueryError(IngestionError):
+    """Blank keyword query (the semantic path raises the embedding module's own empty_query)."""
+
+    status_code = 422
+    code = "empty_query"

@@ -21,16 +21,18 @@ from app.db import Database, database_url
 from app.embedding import EmbeddingModel
 from app.errors import register_exception_handlers
 from app.inference import InferenceGate
+from app.keyword_index import KeywordIndex, elasticsearch_index, elasticsearch_url
 from app.limits import BodySizeLimitMiddleware
 
 FROM_ENV = object()
-"""Sentinel: read DATABASE_URL at startup (the normal case)."""
+"""Sentinel: read DATABASE_URL / ELASTICSEARCH_URL at startup (the normal case)."""
 
 
 def create_app(
     model_loader: Callable[[], EmbeddingModel] = EmbeddingModel.load,
     inference_gate: InferenceGate | None = None,
     database: str | None | object = FROM_ENV,
+    elasticsearch: str | None | KeywordIndex | object = FROM_ENV,
 ) -> FastAPI:
     """`model_loader` runs once at startup (lifespan). It is a parameter so tests
     can supply an in-memory fake instead of loading torch and the real model.
@@ -38,7 +40,13 @@ def create_app(
     `database`: a connection URL, or FROM_ENV (default) to read DATABASE_URL at
     startup and fail fast when it is missing or unreachable. Tests of the
     stateless endpoints pass None: the app then starts without a pool and the
-    persistence routes answer 503 database_unavailable."""
+    persistence routes answer 503 database_unavailable.
+
+    `elasticsearch`: a node URL, a ready `KeywordIndex` (tests inject a fake
+    client this way), None for "not configured", or FROM_ENV (default) to read
+    ELASTICSEARCH_URL. Unlike the database it is OPTIONAL: unset means
+    /retrieval/keyword answers 503 keyword_search_unavailable, while a URL that
+    is set but unreachable fails the startup."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -51,13 +59,26 @@ def create_app(
         )
         url = database_url() if database is FROM_ENV else database
         app.state.db = None
+        app.state.keyword_index = None
         if url is not None:
             db = Database(str(url))
             db.open()  # connects, checks pgvector + schema version
             app.state.db = db
         try:
+            es = elasticsearch_url() if elasticsearch is FROM_ENV else elasticsearch
+            if isinstance(es, KeywordIndex):
+                app.state.keyword_index = es
+            elif es is not None:
+                app.state.keyword_index = KeywordIndex.connect(str(es), elasticsearch_index())  # info() or fail
+        except Exception:
+            if app.state.db is not None:
+                app.state.db.close()
+            raise
+        try:
             yield
         finally:
+            if app.state.keyword_index is not None:
+                app.state.keyword_index.close()
             if app.state.db is not None:
                 app.state.db.close()
 

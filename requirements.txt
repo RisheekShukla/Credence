@@ -19,3 +19,7 @@ numpy==2.5.5
 psycopg[binary]==3.3.9
 psycopg-pool==3.3.3
 pgvector==0.5.1
+
+# Keyword retrieval (Phase 8). Official client, same major.minor as the node
+# (docker-compose.yml: elasticsearch:9.6.0). Pulls in elastic-transport/urllib3.
+elasticsearch==9.6.0

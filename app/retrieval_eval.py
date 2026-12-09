@@ -41,6 +41,12 @@ from typing import Any
 
 K_VALUES: tuple[int, ...] = (1, 3, 5, 10, 20, 50)
 TOP_K = 50
+STRATEGIES: tuple[str, ...] = ("semantic", "keyword")
+"""semantic = POST /retrieval/search (pgvector cosine); keyword = POST /retrieval/keyword (Elasticsearch BM25)."""
+STRATEGY_BLOCK_KEYS: tuple[str, ...] = ("metrics", "out_of_corpus", "threshold_analysis", "latency", "failures", "queries", "limitations")
+"""The per-strategy part of a results.json. The semantic run keeps these at the
+top level (the shape of every earlier report); other strategies nest the same
+keys under results[<strategy>]."""
 IN_CORPUS_TYPES: tuple[str, ...] = ("direct", "paraphrase", "multi_section", "hard_negative")
 OUT_OF_CORPUS_TYPE = "out_of_corpus"
 METRIC_NAMES: tuple[str, ...] = ("hit_rate", "section_recall", "chunk_precision", "mrr")
@@ -338,11 +344,32 @@ def _f(x: float | None, digits: int = 3) -> str:
     return "—" if x is None else f"{x:.{digits}f}"
 
 
+def run_strategy(results: dict[str, Any]) -> str:
+    return results["run"].get("strategy", "semantic")
+
+
+def strategy_results(results: dict[str, Any], strategy: str) -> dict[str, Any]:
+    """A self-contained results document for one strategy of a run. The
+    semantic strategy IS the top level (older reports have no strategy key at
+    all); another strategy's block replaces the per-strategy keys."""
+    if strategy == "semantic":
+        return {**{k: v for k, v in results.items() if k not in STRATEGIES}, "run": {**results["run"], "strategy": "semantic"}}
+    block = results.get(strategy)
+    if block is None:
+        raise ValueError(f"run {results['run']['label']!r} has no {strategy!r} results (strategies: {results['run'].get('strategies', ['semantic'])})")
+    base = {k: v for k, v in results.items() if k not in STRATEGY_BLOCK_KEYS and k not in STRATEGIES}
+    return {**base, **block, "run": {**results["run"], "strategy": strategy}}
+
+
 def render_markdown(results: dict[str, Any]) -> str:
     cfg, prov = results["config"], results["provenance"]
+    strategy = run_strategy(results)
     lines: list[str] = []
     add = lines.append
-    add(f"# Retrieval evaluation baseline — {results['run']['label']}")
+    if strategy == "semantic":
+        add(f"# Retrieval evaluation baseline — {results['run']['label']}")
+    else:
+        add(f"# Retrieval evaluation — {results['run']['label']} — {strategy} strategy")
     add("")
     add(f"Generated {results['run']['timestamp']} against `{cfg['base_url']}`.")
     add("")
@@ -354,7 +381,13 @@ def render_markdown(results: dict[str, Any]) -> str:
     add(f"- Stored chunking config (from the ingested documents): `{prov['chunking']}`")
     add(f"- Evaluation queries: `{cfg['queries_file']}` sha256 `{prov['queries_sha256']}` ({results['run']['query_count']} queries)")
     add(f"- Corpus identity (combined sha256 of the {len(prov['corpus'])} PDFs): `{prov['corpus_sha256']}`")
-    add(f"- Isolation: every search filtered to the {len(prov['corpus'])} corpus document ids; compatible_documents asserted = {len(prov['corpus'])}, incompatible = 0.")
+    if strategy == "semantic":
+        add(f"- Isolation: every search filtered to the {len(prov['corpus'])} corpus document ids; compatible_documents asserted = {len(prov['corpus'])}, incompatible = 0.")
+    es = prov.get("elasticsearch")
+    if es is not None and strategy == "keyword":
+        iso = es["isolation"]
+        add(f"- Elasticsearch `{es['version']}` (Lucene `{es['lucene_version']}`), index `{es['index']}`, analyzer `{es['analyzer']}`, query fields `{es['query_fields']}`, settings `{es['settings']}`, mapping fingerprint `{es['mapping_fingerprint']}` (stored in the index: `{es['stored_mapping_fingerprint']}`).")
+        add(f"- Isolation: the index holds exactly the corpus chunks: {iso['index_chunk_ids']} indexed ids = {iso['postgres_chunk_ids']} PostgreSQL ids of the {len(prov['corpus'])} corpus documents (exact set match: {iso['exact_match']}, extra {iso['extra_in_index']}, missing {iso['missing_from_index']}); every search filtered to those document ids with stored = indexed = index total asserted.")
     add(f"- K values {cfg['k_values']} sliced from one top-{cfg['top_k']} request per query; thresholds {cfg['threshold_grid']['start']}–{cfg['threshold_grid']['stop']} step {cfg['threshold_grid']['step']}.")
     add("")
     add("| Corpus file | sha256 | document_id | chunks |")
@@ -389,19 +422,23 @@ def render_markdown(results: dict[str, Any]) -> str:
     th = results["threshold_analysis"]
     add("## Threshold analysis (diagnostic, not a production rule)")
     add("")
-    add(th["note"] + f" In-corpus queries: {th['in_corpus_queries']} (without any relevant hit in the top {cfg['top_k']}: {th['in_corpus_without_any_relevant_hit']}); out-of-corpus: {th['out_of_corpus_queries']}. A hit is accepted when score ≥ t.")
-    add("")
-    add("| t | in-corpus top-1 accepted | OOC top-1 accepted (false acceptance) | relevant evidence retained | relevant evidence lost | section recall@5 after filter | irrelevant in-corpus top-5 accepted | OOC top-5 accepted |")
-    add("|---|---|---|---|---|---|---|---|")
-    for row in th["rows"]:
-        t = row["threshold"]
-        if round(t * 100) % 5:
-            continue
-        q, ev, cov, ir = row["query_level"], row["evidence"], row["coverage"], row["irrelevant"]
-        add(f"| {t:.2f} | {_f(q['in_corpus_accepted'], 2)} | {_f(q['out_of_corpus_accepted'], 2)} | {_f(ev['retained'], 2)} | {_f(ev['lost'], 2)} | {_f(cov['section_recall_at_5'], 2)} | {_f(ir['in_corpus_top5_accepted'], 2)} | {_f(ir['out_of_corpus_top5_accepted'], 2)} |")
-    add("")
-    add("The full 0.01-step grid is in `results.json`.")
-    add("")
+    if th is None:
+        add("Not computed for this strategy: BM25 scores are unbounded and depend on the corpus statistics, so a fixed 0–1 grid has no meaning. The out-of-corpus score table above is the only score-distribution view.")
+        add("")
+    else:
+        add(th["note"] + f" In-corpus queries: {th['in_corpus_queries']} (without any relevant hit in the top {cfg['top_k']}: {th['in_corpus_without_any_relevant_hit']}); out-of-corpus: {th['out_of_corpus_queries']}. A hit is accepted when score ≥ t.")
+        add("")
+        add("| t | in-corpus top-1 accepted | OOC top-1 accepted (false acceptance) | relevant evidence retained | relevant evidence lost | section recall@5 after filter | irrelevant in-corpus top-5 accepted | OOC top-5 accepted |")
+        add("|---|---|---|---|---|---|---|---|")
+        for row in th["rows"]:
+            t = row["threshold"]
+            if round(t * 100) % 5:
+                continue
+            q, ev, cov, ir = row["query_level"], row["evidence"], row["coverage"], row["irrelevant"]
+            add(f"| {t:.2f} | {_f(q['in_corpus_accepted'], 2)} | {_f(q['out_of_corpus_accepted'], 2)} | {_f(ev['retained'], 2)} | {_f(ev['lost'], 2)} | {_f(cov['section_recall_at_5'], 2)} | {_f(ir['in_corpus_top5_accepted'], 2)} | {_f(ir['out_of_corpus_top5_accepted'], 2)} |")
+        add("")
+        add("The full 0.01-step grid is in `results.json`.")
+        add("")
 
     lat = results["latency"]
     add("## Latency (end-to-end HTTP, client wall clock)")
@@ -520,10 +557,14 @@ def compare_results(before: dict[str, Any], after: dict[str, Any], k_detail: int
         raise NotComparableError(f"query ids differ: {sorted(set(ev_before) ^ set(ev_after))}")
 
     def run_summary(r: dict[str, Any]) -> dict[str, Any]:
+        es = r["provenance"].get("elasticsearch")
         return {
-            "label": r["run"]["label"], "timestamp": r["run"]["timestamp"], "git_commit": r["provenance"]["git_commit"],
+            "label": r["run"]["label"], "timestamp": r["run"]["timestamp"], "strategy": run_strategy(r),
+            "git_commit": r["provenance"]["git_commit"],
             "uncommitted_files": r["provenance"]["uncommitted_files"], "chunking": r["provenance"]["chunking"],
             "total_chunks": sum(d["chunk_count"] for d in r["provenance"]["corpus"]),
+            "elasticsearch": None if es is None or run_strategy(r) != "keyword" else {
+                "version": es["version"], "index": es["index"], "analyzer": es["analyzer"], "mapping_fingerprint": es["mapping_fingerprint"]},
         }
 
     metrics: dict[str, Any] = {}
@@ -597,16 +638,28 @@ def render_comparison(cmp: dict[str, Any]) -> str:
     b, a = cmp["before"], cmp["after"]
     lines: list[str] = []
     add = lines.append
-    add(f"# Retrieval comparison — {b['label']} → {a['label']}")
-    add("")
-    add("Same corpus bytes, queries file, model fingerprint and evaluation configuration (verified before comparing). Only the code and the chunking algorithm differ.")
+    same_strategy = b["strategy"] == a["strategy"]
+    if same_strategy:
+        add(f"# Retrieval comparison — {b['label']} → {a['label']}")
+        add("")
+        add("Same corpus bytes, queries file, model fingerprint and evaluation configuration (verified before comparing). Only the code and the chunking algorithm differ.")
+    else:
+        add(f"# Retrieval strategy comparison — {b['strategy']} → {a['strategy']} ({b['label']} → {a['label']})")
+        add("")
+        add(f"Same corpus bytes, queries file, model fingerprint and evaluation configuration (verified before comparing). The retrieval strategy differs: `{b['strategy']}` (before) vs `{a['strategy']}` (after). Ranks and label-based metrics are comparable; the top-1 scores are not (cosine similarity vs BM25).")
     add("")
     add("| | before | after |")
     add("|---|---|---|")
     add(f"| run | `{b['label']}` ({b['timestamp']}) | `{a['label']}` ({a['timestamp']}) |")
+    add(f"| strategy | {b['strategy']} | {a['strategy']} |")
     add(f"| commit | `{b['git_commit'][:12]}`{' + uncommitted' if b['uncommitted_files'] else ''} | `{a['git_commit'][:12]}`{' + uncommitted' if a['uncommitted_files'] else ''} |")
     add(f"| chunking | `{b['chunking']}` | `{a['chunking']}` |")
     add(f"| total chunks | {b['total_chunks']} | {a['total_chunks']} |")
+    for side, s in (("before", b), ("after", a)):
+        if s["elasticsearch"]:
+            e = s["elasticsearch"]
+            add(f"| elasticsearch ({side}) | " + (f"`{e['version']}` index `{e['index']}` analyzer `{e['analyzer']}` mapping `{e['mapping_fingerprint'][:12]}…`" if side == "before" else "") + " | "
+                + (f"`{e['version']}` index `{e['index']}` analyzer `{e['analyzer']}` mapping `{e['mapping_fingerprint'][:12]}…`" if side == "after" else "") + " |")
     add("")
     add("## Chunk counts per document")
     add("")

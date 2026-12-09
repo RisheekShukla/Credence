@@ -39,6 +39,9 @@ button.link:hover { text-decoration: underline; }
 .doclist label { display: flex; gap: 6px; align-items: baseline; padding: 2px 0; font-size: 12px; cursor: pointer; }
 .doclist label .mono { color: var(--muted); }
 .doclist .incompatible { color: var(--bad); }
+.strategies label { display: flex; gap: 6px; align-items: baseline; padding: 2px 0; font-size: 12px; cursor: pointer; }
+.run-head { font-weight: 600; font-size: 12px; color: var(--muted); padding: 2px 0 4px; border-bottom: 1px solid var(--border); }
+.card.bm25 .scorefill { background: #7c3aed; }
 
 .preset-info { margin-top: 6px; padding: 8px; border: 1px dashed var(--border); border-radius: 4px; background: #fafbfc; }
 .preset-meta { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }

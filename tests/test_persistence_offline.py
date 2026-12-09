@@ -37,6 +37,7 @@ def test_startup_fails_fast_when_the_database_is_unreachable() -> None:
     app = create_app(
         model_loader=lambda: fake_model(max_tokens=512)[0],
         database="postgresql://nobody:nothing@127.0.0.1:9/credence_test?connect_timeout=2",
+        elasticsearch=None,
     )
     with pytest.raises(DatabaseUnavailableError):
         with TestClient(app):
