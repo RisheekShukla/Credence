@@ -1,0 +1,231 @@
+"""Deterministic tests of the evaluation metrics (app/retrieval_eval.py).
+No server, model or database: hits are built by hand."""
+
+import math
+
+import pytest
+
+from app.retrieval_eval import (
+    Hit,
+    Label,
+    QueryEvaluation,
+    aggregate,
+    failures,
+    latency_stats,
+    matches,
+    render_markdown,
+    score_summary,
+    threshold_analysis,
+    threshold_grid,
+)
+
+DOC3 = "03_interest_rate_and_fee_schedule"
+DOC1 = "01_personal_loan_eligibility"
+S31 = Label(DOC3, "3.1 Base Rate and Risk Premium Tiers")
+S32 = Label(DOC3, "3.2 Processing Fee")
+
+
+def hit(rank: int, score: float, document: str, heading: str | None, text: str = "", **kw) -> Hit:
+    return Hit(rank=rank, score=score, document=document, headings=(heading,) if heading else (), text=text, **kw)
+
+
+def q25() -> QueryEvaluation:
+    """The worked example from the proposal: ranks 1-2 wrong document, 3.2 at
+    rank 3, something irrelevant at rank 4, 3.1 at rank 5."""
+    return QueryEvaluation.build("q25", "multi_section", [S31, S32], [
+        hit(1, 0.7195, DOC1, "1.3 Credit Score Bands"),
+        hit(2, 0.7187, DOC1, "1.6 Guarantor Requirements for Band C Applicants"),
+        hit(3, 0.7159, DOC3, "3.2 Processing Fee"),
+        hit(4, 0.7145, DOC1, "1.4 Minimum Net Monthly Income Thresholds"),
+        hit(5, 0.6897, DOC3, "3.1 Base Rate and Risk Premium Tiers"),
+    ])
+
+
+# --- matching ------------------------------------------------------------------------------
+
+
+def test_match_requires_same_document_and_exact_heading_or_whole_line() -> None:
+    assert matches(hit(1, 0.9, DOC3, "3.2 Processing Fee"), S32)
+    assert not matches(hit(1, 0.9, DOC1, "3.2 Processing Fee"), S32)  # wrong document
+    assert matches(hit(1, 0.9, DOC3, None, text="intro\n3.2 Processing Fee\nA processing fee of…"), S32)
+    assert not matches(hit(1, 0.9, DOC3, None, text="see 13.2 Processing Fee rules"), S32)  # substring, not a line
+    assert not matches(hit(1, 0.9, DOC3, None, text="3.2 Processing Fee and more on one line"), S32)
+    assert not matches(hit(1, 0.9, DOC3, "Credence Lending Policy Manual, Part 3"), S32)  # title-only chunk
+
+
+def test_hit_from_api_strips_pdf_suffix_and_keeps_headings() -> None:
+    raw = {"rank": 2, "score": 0.5, "document": {"filename": "03_interest_rate_and_fee_schedule.PDF"},
+           "heuristic_headings": [{"text": "Title"}, {"text": "3.2 Processing Fee"}], "text": "x", "chunk_id": "c", "index": 4}
+    h = Hit.from_api(raw)
+    assert (h.document, h.headings, h.chunk_index) == (DOC3, ("Title", "3.2 Processing Fee"), 4)
+
+
+# --- per-query metrics -------------------------------------------------------------------------
+
+
+def test_worked_example_q25() -> None:
+    m = q25().metrics(ks=(1, 3, 5, 10))
+
+    assert m[1] == {"hit_rate": 0.0, "section_recall": 0.0, "chunk_precision": 0.0, "mrr": 0.0}
+    assert m[3] == pytest.approx({"hit_rate": 1.0, "section_recall": 0.5, "chunk_precision": 1 / 3, "mrr": 1 / 3})
+    assert m[5] == pytest.approx({"hit_rate": 1.0, "section_recall": 1.0, "chunk_precision": 0.4, "mrr": 1 / 3})
+    assert m[10] == pytest.approx({"hit_rate": 1.0, "section_recall": 1.0, "chunk_precision": 0.2, "mrr": 1 / 3})
+
+
+def test_empty_result_list_gives_zero_metrics_without_errors() -> None:
+    e = QueryEvaluation.build("q", "direct", [S32], [])
+
+    for k in (1, 5, 50):
+        assert e.metrics_at(k) == {"hit_rate": 0.0, "section_recall": 0.0, "chunk_precision": 0.0, "mrr": 0.0}
+    assert e.first_relevant_rank() is None and e.best_relevant_score() is None
+
+
+def test_fewer_than_k_hits_keep_the_fixed_denominator() -> None:
+    e = QueryEvaluation.build("q", "direct", [S32], [hit(1, 0.9, DOC3, "3.2 Processing Fee")])
+
+    assert e.metrics_at(50)["chunk_precision"] == pytest.approx(1 / 50)  # missing positions are non-relevant
+    assert e.metrics_at(50)["section_recall"] == 1.0 and e.metrics_at(50)["mrr"] == 1.0
+
+
+def test_same_section_in_two_chunks_counts_once_for_recall_twice_for_precision() -> None:
+    e = QueryEvaluation.build("q", "direct", [S31, S32], [
+        hit(1, 0.9, DOC3, "3.2 Processing Fee"),
+        hit(2, 0.8, DOC3, "3.2 Processing Fee"),  # continuation chunk of the same section
+        hit(3, 0.7, DOC1, "1.3 Credit Score Bands"),
+    ])
+    m = e.metrics_at(3)
+
+    assert m["section_recall"] == 0.5  # 3.2 covered once; 3.1 missing
+    assert m["chunk_precision"] == pytest.approx(2 / 3)  # both 3.2 chunks are relevant hits
+    assert m["hit_rate"] == 1.0 and m["mrr"] == 1.0
+
+
+def test_mrr_depends_on_k() -> None:
+    e = QueryEvaluation.build("q", "direct", [S32], [
+        hit(1, 0.9, DOC1, "x"), hit(2, 0.8, DOC1, "y"), hit(3, 0.7, DOC3, "3.2 Processing Fee"),
+    ])
+    assert e.metrics_at(2)["mrr"] == 0.0 and e.metrics_at(3)["mrr"] == pytest.approx(1 / 3)
+
+
+def test_metrics_are_undefined_without_labels() -> None:
+    with pytest.raises(ValueError):
+        QueryEvaluation.build("q33", "out_of_corpus", [], [hit(1, 0.5, DOC1, "x")]).metrics_at(1)
+
+
+# --- aggregation -------------------------------------------------------------------------------
+
+
+def test_aggregate_by_type_and_overall_excludes_out_of_corpus() -> None:
+    direct = QueryEvaluation.build("a", "direct", [S32], [hit(1, 0.9, DOC3, "3.2 Processing Fee")])
+    ooc = QueryEvaluation.build("z", "out_of_corpus", [], [hit(1, 0.4, DOC1, "x")])
+    agg = aggregate([direct, q25(), ooc], ks=(1, 5))
+
+    assert set(agg) == {"direct", "multi_section", "all_in_corpus"}
+    assert agg["all_in_corpus"]["queries"] == 2
+    assert agg["all_in_corpus"]["at_k"]["1"]["hit_rate"] == 0.5  # (1 + 0) / 2
+    assert agg["all_in_corpus"]["at_k"]["5"]["section_recall"] == 1.0
+    assert agg["direct"]["at_k"]["5"]["chunk_precision"] == pytest.approx(0.2)
+
+
+def test_out_of_corpus_score_summary() -> None:
+    ooc = QueryEvaluation.build("z", "out_of_corpus", [], [hit(1, 0.57, DOC1, "x"), hit(2, 0.55, DOC1, "y")])
+    assert score_summary([ooc]) == [{"query_id": "z", "query_type": "out_of_corpus", "top1_score": 0.57, "top5_min": 0.55, "top5_max": 0.57, "hits": 2}]
+
+
+# --- threshold analysis ----------------------------------------------------------------------------
+
+
+def test_threshold_views_are_derived_from_the_data_including_negative_and_exact_scores() -> None:
+    # A: relevant top-1 at exactly 0.80. B: irrelevant top-1 at exactly 1.0, relevant hit at -0.2
+    # (cosine can be negative). C: no relevant hit at all. OOC: scores 0.5 and -1.0.
+    # Expected values below are counted from these numbers, not assumed from the threshold.
+    a = QueryEvaluation.build("a", "direct", [S32], [hit(1, 0.80, DOC3, "3.2 Processing Fee"), hit(2, 0.30, DOC1, "x")])
+    b = QueryEvaluation.build("b", "direct", [S31], [hit(1, 1.0, DOC1, "x"), hit(2, -0.2, DOC3, "3.1 Base Rate and Risk Premium Tiers")])
+    c = QueryEvaluation.build("c", "direct", [S31], [hit(1, 0.6, DOC1, "x")])
+    ooc = QueryEvaluation.build("z", "out_of_corpus", [], [hit(1, 0.5, DOC1, "x"), hit(2, -1.0, DOC1, "y")])
+    th = threshold_analysis([a, b, c, ooc], thresholds=[-1.0, 0.0, 0.5, 0.8, 1.0, 1.01])
+    rows = {r["threshold"]: r for r in th["rows"]}
+
+    assert th["in_corpus_without_any_relevant_hit"] == 1
+    # t = -1.0: every score is >= -1.0, so everything is accepted (derived, not assumed).
+    r = rows[-1.0]
+    assert r["query_level"] == {"in_corpus_accepted": 1.0, "out_of_corpus_accepted": 1.0}
+    assert r["evidence"] == {"retained": 1.0, "lost": 0.0}
+    assert r["irrelevant"]["out_of_corpus_top5_accepted"] == 1.0
+    # t = 0.0: b's relevant hit (-0.2) and ooc's second hit (-1.0) fall below.
+    r = rows[0.0]
+    assert r["evidence"] == {"retained": 0.5, "lost": 0.5}
+    assert r["irrelevant"]["out_of_corpus_top5_accepted"] == 0.5
+    assert r["coverage"]["section_recall_at_5"] == pytest.approx((1 + 0 + 0) / 3)
+    # t = 0.5: ooc top-1 is exactly 0.5 -> accepted (>=); a, b, c top-1 all >= 0.5.
+    r = rows[0.5]
+    assert r["query_level"] == {"in_corpus_accepted": 1.0, "out_of_corpus_accepted": 1.0}
+    assert r["irrelevant"]["in_corpus_top5_accepted"] == pytest.approx(2 / 3)  # x@0.30 dropped; x@1.0 and x@0.6 kept
+    # t = 0.8: a's best relevant is exactly 0.8 -> retained; ooc top-1 0.5 -> rejected.
+    r = rows[0.8]
+    assert r["evidence"] == {"retained": 0.5, "lost": 0.5}
+    assert r["query_level"] == {"in_corpus_accepted": pytest.approx(2 / 3), "out_of_corpus_accepted": 0.0}
+    # t = 1.0: only b's top-1 (exactly 1.0) survives; nothing relevant survives.
+    r = rows[1.0]
+    assert r["query_level"]["in_corpus_accepted"] == pytest.approx(1 / 3)
+    assert r["evidence"] == {"retained": 0.0, "lost": 1.0}
+    assert r["coverage"]["section_recall_at_5"] == 0.0
+    # t above every possible score rejects everything.
+    assert rows[1.01]["query_level"] == {"in_corpus_accepted": 0.0, "out_of_corpus_accepted": 0.0}
+
+
+def test_threshold_grid_is_inclusive_and_rounded() -> None:
+    grid = threshold_grid(0.0, 1.0, 0.01)
+    assert len(grid) == 101 and grid[0] == 0.0 and grid[-1] == 1.0 and grid[37] == 0.37
+
+
+def test_shares_are_none_when_there_is_nothing_to_count() -> None:
+    th = threshold_analysis([QueryEvaluation.build("c", "direct", [S31], [])], thresholds=[0.5])
+    row = th["rows"][0]
+    assert row["query_level"]["in_corpus_accepted"] is None and row["evidence"]["retained"] is None
+
+
+# --- latency, failures, report --------------------------------------------------------------------
+
+
+def test_latency_stats_median_and_nearest_rank_p95() -> None:
+    s = latency_stats([30, 31, 32, 33, 34, 35, 36, 37, 38, 70])
+    assert s["median_ms"] == 34.5 and s["p95_ms"] == 70 and s["min_ms"] == 30 and s["max_ms"] == 70
+    assert latency_stats([5])["p95_ms"] == 5 and latency_stats([])["count"] == 0
+
+
+def test_failures_report_missing_sections_and_outranking_hits() -> None:
+    perfect = QueryEvaluation.build("ok", "direct", [S32], [hit(1, 0.9, DOC3, "3.2 Processing Fee")])
+    report = failures([perfect, q25()], k=5)
+
+    assert [f["query_id"] for f in report] == ["q25"]
+    f = report[0]
+    assert f["first_relevant_rank"] == 3 and f["section_recall_at_5"] == 1.0
+    assert [s["found_at_rank"] for s in f["sections"]] == [5, 3]
+    assert [h["rank"] for h in f["outranking_hits"]] == [1, 2]
+    assert f["best_relevant_score"] == 0.7159
+
+
+def test_markdown_report_renders_every_section() -> None:
+    evals = [q25(), QueryEvaluation.build("z", "out_of_corpus", [], [hit(1, 0.41, DOC1, "x")])]
+    results = {
+        "run": {"label": "unit", "timestamp": "2026-12-09T00:00:00+00:00", "query_count": 2},
+        "config": {"base_url": "http://x", "top_k": 50, "k_values": [1, 5], "threshold_grid": {"start": 0, "stop": 1, "step": 0.01},
+                   "queries_file": "q.json", "coverage_k": 5, "irrelevant_k": 5, "intended_chunking": {}},
+        "provenance": {"git_commit": "abc", "uncommitted_files": ["app/x.py"],
+                       "model": {"name": "m", "revision": "r", "fingerprint": "f", "dimension": 384}, "chunking": {"target_tokens": 400},
+                       "queries_sha256": "q", "corpus": [{"filename": "a.pdf", "sha256": "s" * 64, "document_id": "d", "chunk_count": 7}], "corpus_sha256": "c"},
+        "metrics": aggregate(evals, ks=(1, 5)),
+        "out_of_corpus": score_summary([evals[1]]),
+        "threshold_analysis": threshold_analysis(evals, threshold_grid()),
+        "latency": {"top_k_request": latency_stats([30, 40]), "top_5_reference": latency_stats([20, 25])},
+        "failures": failures(evals),
+        "limitations": ["one"],
+    }
+    md = render_markdown(results)
+
+    for heading in ("## Provenance", "with uncommitted changes", "Section-level Recall@K", "Chunk-level Precision@K",
+                    "## Out-of-corpus", "## Threshold analysis", "## Latency", "### q25", "## Limitations"):
+        assert heading in md, heading
+    assert "| 0.50 |" in md and "| 0.51 |" not in md  # 0.05-step table in markdown, full grid in JSON
+    assert not math.isnan(float(results["metrics"]["all_in_corpus"]["at_k"]["5"]["mrr"]))

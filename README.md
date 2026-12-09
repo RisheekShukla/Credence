@@ -272,7 +272,22 @@ A disposable, local-only developer page (plain HTML/CSS/JS in `app/static/playgr
 
 `data/synthetic/corpus/*.txt` is a fictional eight-part "Credence Lending Policy Manual" (eligibility, income verification, rates and fees, debt burden, collateral, KYC, collections, hardship) with unique numbered section headings and deliberately shared vocabulary between parts. `python scripts/synthetic_corpus.py build` renders them to `data/synthetic/corpus/pdf/` **byte-deterministically** (fixed `/ID`, no timestamps), so `python scripts/synthetic_corpus.py ingest` can be re-run safely: the server's SHA-256 check answers `created: false` instead of storing duplicates.
 
-`data/synthetic/eval/queries.json` holds 36 labelled queries (18 direct, 6 paraphrase, 4 multi-section, 4 hard-negative, 4 out-of-corpus). Relevance is labelled as `{document, section heading}` pairs, so labels survive re-chunking. `pytest -m model_db -s` ingests the corpus into the test database and prints the rank of the first relevant hit per query; it asserts structure only, never a score. The evaluation runner (recall@k, MRR, threshold calibration) is a later phase.
+`data/synthetic/eval/queries.json` holds 36 labelled queries (18 direct, 6 paraphrase, 4 multi-section, 4 hard-negative, 4 out-of-corpus). Relevance is labelled as `{document, section heading}` pairs, so labels survive re-chunking. `pytest -m model_db -s` ingests the corpus into the test database and prints the rank of the first relevant hit per query; it asserts structure only, never a score.
+
+### Retrieval evaluation runner
+
+```bash
+uvicorn app.main:app                                   # in one terminal
+python scripts/evaluate_retrieval.py --label baseline  # writes benchmarks/retrieval/baseline/{results.json,report.md}
+```
+
+Through the HTTP API: ingests the eight corpus PDFs (idempotent), **verifies** that the stored documents carry the intended chunking config and the loaded model's fingerprint (aborts otherwise), isolates the corpus by passing exactly those `document_ids` to every search and asserting `compatible_documents == 8`, sends **one top-50 request per query** and slices it for K ∈ {1, 3, 5, 10, 20, 50}, then runs a separate top-5 pass for latency reference only.
+
+Metric definitions (`app/retrieval_eval.py`): a hit **matches** a label when it is from the label's document and the section heading is a detected heading of the chunk or a whole line of its text (never a bare substring). **Hit Rate@K**: any relevant hit in the top K. **Section-level Recall@K**: distinct labelled sections covered ÷ labelled sections (two chunks of one section cover it once). **Chunk-level Precision@K**: relevant hits ÷ K, fixed denominator; fewer than K returned means the missing positions count as non-relevant. **MRR@K**: 1 ÷ first relevant rank if ≤ K. Reported per query type and over all in-corpus queries; out-of-corpus queries have no labels and are reported as score distributions only.
+
+The threshold analysis is **diagnostic**: it uses ground-truth labels the production system never has and is not a decision rule. Four separate views per threshold: query-level acceptance of the highest score (in-corpus vs out-of-corpus = false acceptance), relevant evidence retained vs lost (best relevant hit above/below t), section recall@5 after filtering, and irrelevant top-5 chunks accepted. Latency is the top-50 request's client wall clock (median, p95); K-sliced metrics have no latency of their own.
+
+`results.json` records git commit and uncommitted files, model identity, the stored chunking config, the queries file hash, each corpus PDF's SHA-256 and document id, and per-query hits with their match decisions, so every metric can be recomputed without inference. The committed baseline lives in `benchmarks/retrieval/`.
 
 ## Embeddings (library)
 
@@ -339,6 +354,7 @@ app/
   schemas.py     Pydantic request/response models
   api.py         /documents/{extract,chunk,embed,ingest}, GET /documents[/{id}], /embeddings/{query,model}, /retrieval/search
   playground.py  /playground developer page (static HTML/CSS/JS in app/static/playground/, hidden from the schema)
+  retrieval_eval.py  pure evaluation metrics (matching, Hit/Recall/Precision/MRR@K, threshold views, latency, report)
   main.py        app factory (lifespan loads the model once, opens the pool) + `app` entrypoint
 db/migrations/   numbered SQL migrations (0001_initial.sql)
 docker-compose.yml, docker/initdb/   local pgvector/pgvector:pg17 on 127.0.0.1:5432; creates credence + credence_test
@@ -350,6 +366,7 @@ tests/
   test_persistence_offline.py  503 without a DB, fail-fast startup, .env loading, migration numbering
   test_retrieval.py            search SQL with hand-built vectors (ranking, ties, filters, snapshot), endpoint contract (pytest -m db)
   test_retrieval_model.py      real model + DB: ingests the synthetic corpus, prints the labelled-query report (pytest -m model_db)
+  test_retrieval_eval.py       metric definitions on hand-built hits (empty results, multi-section, thresholds, report)
 data/synthetic/
   corpus/*.txt   fictional eight-part lending policy manual; corpus/pdf/ its deterministic PDF renders
   eval/queries.json  36 labelled retrieval queries (direct, paraphrase, multi-section, hard-negative, out-of-corpus)
@@ -369,5 +386,7 @@ scripts/
   benchmark_embedding.py  measured load time, memory and latency
   demo_similarity.py      query vs relevant/unrelated passage scores
   synthetic_corpus.py     build (deterministic PDFs) and ingest (idempotent) the synthetic corpus
+  evaluate_retrieval.py   reproducible retrieval evaluation over HTTP -> benchmarks/retrieval/<label>/
+benchmarks/retrieval/     committed evaluation baselines (results.json + report.md)
 benchmarks/               benchmark results from this machine
 ```
