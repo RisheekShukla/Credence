@@ -314,3 +314,50 @@ class SearchResponse(BaseModel):
     document_ids: list[UUID] | None
     corpus: CorpusModel
     results: list[SearchHitModel]
+
+
+# --- Keyword retrieval (Elasticsearch BM25) ---------------------------------------------------
+
+
+class KeywordSearchRequest(BaseModel):
+    query: str = Field(
+        max_length=QUERY_MAX_CHARS,
+        description="Search text, analyzed by Elasticsearch (no embedding, no token budget). Blank is rejected.",
+    )
+    top_k: int = Field(default=SEARCH_DEFAULT_TOP_K, ge=1, le=SEARCH_MAX_TOP_K)
+    document_ids: list[UUID] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=SEARCH_MAX_DOCUMENT_IDS,
+        description="Same rules as /retrieval/search: omit or null for everything; an empty list is rejected.",
+    )
+
+
+class KeywordHitModel(SearchHitModel):
+    score: float = Field(description="BM25 relevance score from Elasticsearch. Unbounded, corpus-dependent, not comparable with cosine similarity.")
+
+
+class KeywordIndexModel(BaseModel):
+    name: str
+    analyzer: str
+    fields: list[str] = Field(description="multi_match fields with boosts, e.g. ['text', 'headings^2'].")
+    mapping_fingerprint: str = Field(description="SHA-256 of the index settings + mapping the code expects (stored in the index _meta when created by scripts/index_chunks.py).")
+
+
+class KeywordCorpusModel(BaseModel):
+    documents: int = Field(description="Documents in PostgreSQL within the filter (any embedding model).")
+    stored_chunks: int = Field(description="Their chunks in PostgreSQL (the source of truth).")
+    indexed_chunks: int = Field(description="Chunks in the Elasticsearch index within the filter. Differs from stored_chunks when the index is behind (not re-indexed) or ahead (chunks deleted from PostgreSQL but not from the index).")
+    index_total_chunks: int = Field(description="Every chunk in the index, filter ignored. Unrelated indexed documents still shape BM25 statistics (IDF, average length).")
+    matching_hits: int = Field(description="Chunks matching the query within the filter, before top_k (exact count).")
+    stale_hits_dropped: int = Field(description="Ranked hits whose chunk no longer exists in PostgreSQL; removed from results, ranks renumbered.")
+
+
+class KeywordSearchResponse(BaseModel):
+    query: str
+    strategy: Literal["bm25"] = "bm25"
+    top_k: int
+    document_ids: list[UUID] | None
+    index: KeywordIndexModel
+    corpus: KeywordCorpusModel
+    results: list[KeywordHitModel]

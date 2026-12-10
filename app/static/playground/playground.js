@@ -2,11 +2,16 @@
  *
  * Data flow
  *   load:   GET /embeddings/model, GET /documents, GET /playground/eval-queries
- *   search: POST /retrieval/search  -> one "run" {strategy, latencyMs, response}
+ *   search: one request per selected strategy, in parallel:
+ *             semantic  POST /retrieval/search   (pgvector exact cosine)
+ *             keyword   POST /retrieval/keyword  (Elasticsearch BM25)
+ *           -> one "run" {key, strategy, latencyMs, response | error} each
  *   threshold slider: re-renders acceptance from the stored runs, no request.
  *
- * `state.runs` is a list so that later strategies (hybrid, RRF, reranking)
- * can be shown side by side as extra columns with their own latency and scores.
+ * `state.runs` is a list rendered as side-by-side columns, each with its own
+ * diagnostics, latency and scores; a failing strategy shows its error in its
+ * own column instead of hiding the others. Later strategies (hybrid, RRF,
+ * reranking) are more entries in STRATEGIES.
  */
 (() => {
   "use strict";
@@ -14,12 +19,17 @@
   const $ = (sel) => document.querySelector(sel);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
 
+  const STRATEGIES = {
+    semantic: { path: "/retrieval/search", title: "semantic · exact cosine (pgvector <=>)", scoreKind: "cosine" },
+    keyword: { path: "/retrieval/keyword", title: "keyword · BM25 (Elasticsearch)", scoreKind: "bm25" },
+  };
+
   const state = {
     model: null,
     documents: [],          // from GET /documents (stored documents, with model fingerprint)
     presets: [],            // labelled queries
     preset: null,           // selected labelled query, or null
-    runs: [],               // [{strategy, latencyMs, response}]
+    runs: [],               // [{key, strategy, scoreKind, latencyMs, response, error}]
     threshold: 0,
   };
 
@@ -120,25 +130,42 @@
   $("#query").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) search(); });
 
   // ───────────────────────── search ─────────────────────────
+  function selectedStrategies() {
+    return Object.keys(STRATEGIES).filter((key) => $(`#strategy-${key}`).checked);
+  }
+
+  async function runStrategy(key, body) {
+    const def = STRATEGIES[key];
+    const run = { key, strategy: def.title, scoreKind: def.scoreKind, latencyMs: 0, response: null, error: null };
+    const t0 = performance.now();
+    try {
+      const r = await fetch(def.path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      run.latencyMs = performance.now() - t0;
+      const payload = await r.json().catch(() => ({}));
+      if (!r.ok) throw apiError(r, payload);
+      run.response = payload;
+    } catch (e) {
+      run.latencyMs = performance.now() - t0;
+      run.error = e.message || String(e);
+    }
+    return run;
+  }
+
   async function search() {
     const query = $("#query").value;
     const topK = parseInt($("#topk").value, 10);
     const ids = selectedDocumentIds();
     const body = { query, top_k: topK };
     if (ids.length) body.document_ids = ids;   // never send []: the API rejects it on purpose
+    const keys = selectedStrategies();
+    if (!keys.length) { showError(new Error("select at least one strategy")); return; }
 
     setBusy(true);
     hideError();
     try {
-      const t0 = performance.now();
-      const r = await fetch("/retrieval/search", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-      const latencyMs = performance.now() - t0;
-      const payload = await r.json().catch(() => ({}));
-      if (!r.ok) throw apiError(r, payload);
-      state.runs = [{ strategy: "exact cosine (pgvector <=>)", latencyMs, response: payload }];
+      state.runs = await Promise.all(keys.map((key) => runStrategy(key, body)));  // the same body to every strategy, concurrently
+      if (state.runs.every((run) => run.error)) showError(new Error(state.runs.map((run) => `${run.key}: ${run.error}`).join("\n")));
       renderAll();
-    } catch (e) {
-      showError(e);
     } finally {
       setBusy(false);
     }
@@ -146,7 +173,7 @@
 
   function setBusy(busy) {
     $("#search").disabled = busy;
-    $("#status").textContent = busy ? "embedding query and searching…" : "";
+    $("#status").textContent = busy ? "searching…" : "";
   }
   function showError(e) { const box = $("#error"); box.textContent = e.message || String(e); box.classList.remove("hidden"); }
   function hideError() { $("#error").classList.add("hidden"); }
@@ -166,74 +193,122 @@
     $("#empty").classList.add("hidden");
     diag.classList.remove("hidden");
     for (const run of state.runs) { renderDiagnostics(run, diag); runsBox.append(renderRun(run)); }
-    renderComparison(state.runs[0]);
+    renderComparison(state.runs);
   }
 
   function stat(k, v, warn) { const s = el("div", `stat${warn ? " warn" : ""}`); s.append(el("div", "v", v), el("div", "k", k)); return s; }
 
   function renderDiagnostics(run, into) {
-    const res = run.response;
-    const accepted = res.results.filter((h) => h.score >= state.threshold).length;
     into.append(el("div", "run-title", run.strategy));
-    into.append(
-      stat("request latency (browser)", `${run.latencyMs.toFixed(0)} ms`),
-      stat("candidate chunks", res.corpus.candidate_chunks, res.corpus.candidate_chunks === 0),
-      stat("compatible documents", res.corpus.compatible_documents),
-      stat("incompatible documents", res.corpus.incompatible_documents, res.corpus.incompatible_documents > 0),
-      stat("retrieved / accepted", `${res.results.length} / ${accepted}`),
-      stat("query tokens", res.query_token_count),
-      stat("top_k", res.top_k),
-      stat("model", `${res.model.name.split("/").pop()} · ${res.model.fingerprint.slice(0, 8)}`),
-    );
+    if (run.error) { into.append(stat("request latency (browser)", `${run.latencyMs.toFixed(0)} ms`), stat("error", run.error.split("\n")[0], true)); return; }
+    const res = run.response;
+    if (run.scoreKind === "cosine") {
+      const accepted = res.results.filter((h) => h.score >= state.threshold).length;
+      into.append(
+        stat("request latency (browser)", `${run.latencyMs.toFixed(0)} ms`),
+        stat("candidate chunks", res.corpus.candidate_chunks, res.corpus.candidate_chunks === 0),
+        stat("compatible documents", res.corpus.compatible_documents),
+        stat("incompatible documents", res.corpus.incompatible_documents, res.corpus.incompatible_documents > 0),
+        stat("retrieved / accepted", `${res.results.length} / ${accepted}`),
+        stat("query tokens", res.query_token_count),
+        stat("top_k", res.top_k),
+        stat("model", `${res.model.name.split("/").pop()} · ${res.model.fingerprint.slice(0, 8)}`),
+      );
+    } else {
+      // Four different numbers, kept apart on purpose: what PostgreSQL holds,
+      // what the index holds, what matched the query, and what was stale.
+      const c = res.corpus;
+      into.append(
+        stat("request latency (browser)", `${run.latencyMs.toFixed(0)} ms`),
+        stat("documents", c.documents),
+        stat("stored chunks (PostgreSQL)", c.stored_chunks),
+        stat("indexed chunks (filter)", c.indexed_chunks, c.indexed_chunks !== c.stored_chunks),
+        stat("index total chunks", c.index_total_chunks, c.index_total_chunks !== c.stored_chunks),
+        stat("matching hits", c.matching_hits, c.matching_hits === 0),
+        stat("retrieved / stale dropped", `${res.results.length} / ${c.stale_hits_dropped}`, c.stale_hits_dropped > 0),
+        stat("top_k", res.top_k),
+        stat("index · analyzer", `${res.index.name} · ${res.index.analyzer}`),
+        stat("fields", res.index.fields.join(", ")),
+      );
+    }
     if (res.document_ids) into.append(stat("document filter", `${res.document_ids.length} id(s)`));
   }
 
-  function renderComparison(run) {
+  function findExpected(run, r) {
+    if (!run.response) return null;
+    return run.response.results.find((h) => (h.document.filename || "").replace(/\.pdf$/i, "") === r.document &&
+      (h.heuristic_headings.some((x) => x.text === r.section) || h.text.includes(r.section))) || null;
+  }
+
+  function renderComparison(runs) {
     const box = $("#expected-vs-actual");
     if (!state.preset || !state.preset.relevant.length) { box.classList.add("hidden"); return; }
     box.classList.remove("hidden");
+    const thead = $("#compare-head"); thead.innerHTML = "";
+    const head = el("tr");
+    head.append(el("th", "", "Expected section"), el("th", "", "Document"));
+    for (const run of runs) { head.append(el("th", "", `${run.key}: rank`), el("th", "", `${run.key}: score`)); }
+    thead.append(head);
     const tbody = $("#compare-body"); tbody.innerHTML = "";
     for (const r of state.preset.relevant) {
-      const hit = run.response.results.find((h) => (h.document.filename || "").replace(/\.pdf$/i, "") === r.document &&
-        (h.heuristic_headings.some((x) => x.text === r.section) || h.text.includes(r.section)));
       const tr = el("tr");
-      tr.append(el("td", "", r.section), el("td", "mono", r.document),
-        el("td", hit ? "found" : "missing", hit ? `#${hit.rank}` : `not in top ${run.response.top_k}`),
-        el("td", "mono", hit ? hit.score.toFixed(3) : "—"));
+      tr.append(el("td", "", r.section), el("td", "mono", r.document));
+      for (const run of runs) {
+        const hit = findExpected(run, r);
+        if (run.error) { tr.append(el("td", "missing", "error"), el("td", "mono", "—")); continue; }
+        tr.append(el("td", hit ? "found" : "missing", hit ? `#${hit.rank}` : `not in top ${run.response.top_k}`),
+          el("td", "mono", hit ? hit.score.toFixed(3) : "—"));
+      }
       tbody.append(tr);
     }
   }
 
   function renderRun(run) {
     const col = el("div", "run");
+    col.append(el("div", "run-head", run.strategy));
+    if (run.error) { col.append(el("div", "panel error", run.error)); return col; }
     if (!run.response.results.length) {
       const c = run.response.corpus;
-      const why = c.candidate_chunks === 0
-        ? (c.compatible_documents === 0 && c.incompatible_documents > 0 ? "no results: the stored documents were embedded by another model (incompatible vector space)"
+      let why = "no results";
+      if (run.scoreKind === "cosine" && c.candidate_chunks === 0) {
+        why = c.compatible_documents === 0 && c.incompatible_documents > 0 ? "no results: the stored documents were embedded by another model (incompatible vector space)"
           : c.compatible_documents === 0 ? "no results: the database has no documents (within the filter)"
-          : "no results: no chunks matched the filter")
-        : "no results";
+          : "no results: no chunks matched the filter";
+      } else if (run.scoreKind === "bm25") {
+        why = c.indexed_chunks === 0 ? (c.stored_chunks === 0 ? "no results: no chunks stored (within the filter)" : "no results: the chunks are stored but not indexed (run scripts/index_chunks.py)")
+          : "no results: no indexed chunk shares a term with the query (after analysis: stemming, stop words)";
+      }
       col.append(el("div", "panel muted", why));
       return col;
     }
-    for (const hit of run.response.results) col.append(renderCard(hit));
+    const maxScore = Math.max(...run.response.results.map((h) => h.score));
+    for (const hit of run.response.results) col.append(renderCard(hit, run, maxScore));
     return col;
   }
 
-  function renderCard(hit) {
+  function renderCard(hit, run, maxScore) {
     const node = $("#card-template").content.firstElementChild.cloneNode(true);
-    const accepted = hit.score >= state.threshold;
+    const cosine = run.scoreKind === "cosine";
+    const accepted = cosine ? hit.score >= state.threshold : true;  // the threshold is a cosine threshold
     node.classList.toggle("rejected", !accepted);
+    node.classList.toggle("bm25", !cosine);
     node.classList.toggle("expected-hit", isExpected(hit));
     node.querySelector(".rank").textContent = `#${hit.rank}`;
-    const pct = Math.max(0, Math.min(1, hit.score)) * 100;  // bar maps [0,1] cosine onto width; negatives clamp to 0
+    // Cosine: the bar maps [0,1] onto the width (negatives clamp to 0). BM25 is
+    // unbounded, so the bar is relative to the column's best score.
+    const pct = cosine ? Math.max(0, Math.min(1, hit.score)) * 100 : (maxScore > 0 ? (hit.score / maxScore) * 100 : 0);
     node.querySelector(".scorefill").style.width = `${pct}%`;
     node.querySelector(".scoremark").style.left = `${state.threshold * 100}%`;
-    node.querySelector(".scoremark").style.display = state.threshold > 0 ? "" : "none";
+    node.querySelector(".scoremark").style.display = cosine && state.threshold > 0 ? "" : "none";
     node.querySelector(".score").textContent = hit.score.toFixed(4);
     const acc = node.querySelector(".accept");
-    acc.textContent = accepted ? "accepted" : `rejected < ${state.threshold.toFixed(2)}`;
-    acc.className = `accept ${accepted ? "ok" : "no"}`;
+    if (cosine) {
+      acc.textContent = accepted ? "accepted" : `rejected < ${state.threshold.toFixed(2)}`;
+      acc.className = `accept ${accepted ? "ok" : "no"}`;
+    } else {
+      acc.textContent = "BM25 · no threshold";
+      acc.className = "accept no";
+    }
     node.querySelector(".doc").textContent = hit.document.filename || "(no filename)";
 
     const headings = node.querySelector(".headings");

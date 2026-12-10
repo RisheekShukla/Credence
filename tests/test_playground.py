@@ -40,7 +40,7 @@ def test_playground_is_not_part_of_the_api_schema(client: TestClient) -> None:
 
 def test_playground_answers_404_to_non_loopback_peers() -> None:
     """Hiding from OpenAPI is not access control; the peer address check is."""
-    app = create_app(model_loader=lambda: fake_model(max_tokens=512)[0], database=None)
+    app = create_app(model_loader=lambda: fake_model(max_tokens=512)[0], database=None, elasticsearch=None)
     for peer in [("10.0.0.7", 4000), ("192.168.1.20", 4000), ("testclient", 50000)]:
         with TestClient(app, client=peer) as remote:
             for path in PLAYGROUND_PATHS:
@@ -54,7 +54,7 @@ def test_playground_answers_404_to_non_loopback_peers() -> None:
 
 def test_playground_only_calls_existing_endpoints() -> None:
     js = (ROOT / "app/static/playground/playground.js").read_text(encoding="utf-8")
-    called = {"/embeddings/model", "/documents?limit=200", "/playground/eval-queries", "/retrieval/search"}
+    called = {"/embeddings/model", "/documents?limit=200", "/playground/eval-queries", "/retrieval/search", "/retrieval/keyword"}
 
     for url in called:
         assert url in js

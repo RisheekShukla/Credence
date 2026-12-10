@@ -20,6 +20,7 @@ from app.retrieval_eval import (
     render_comparison,
     render_markdown,
     score_summary,
+    strategy_results,
     threshold_analysis,
     threshold_grid,
 )
@@ -356,3 +357,65 @@ def test_comparison_markdown_renders_every_section() -> None:
                     "### Section-level Recall@K", "### Chunk-level Precision@K", "## Latency", "## Per-query changes", "## Failure set",
                     "| q1 | direct | 2 → 1 |", "improved", "regressed", "fixed (before only): q1", "new (after only): q3"):
         assert heading in md, heading
+
+
+# --- strategies in one run ---------------------------------------------------------------------------
+
+
+def two_strategy_run() -> dict:
+    """A results.json as the runner writes it with --strategies semantic,keyword:
+    semantic at the top level (the old layout), keyword nested."""
+    semantic, keyword = before_after()
+    run = {**semantic, "run": {**semantic["run"], "strategy": "semantic", "strategies": ["semantic", "keyword"]}}
+    run["provenance"]["elasticsearch"] = {
+        "version": "9.6.0", "lucene_version": "10.5.2", "index": "credence_chunks", "analyzer": "english", "query_fields": ["text", "headings^2"],
+        "settings": {"number_of_shards": "1", "number_of_replicas": "0"}, "mapping": {}, "mapping_fingerprint": "m" * 64, "stored_mapping_fingerprint": "m" * 64,
+        "isolation": {"postgres_chunk_ids": 49, "index_chunk_ids": 49, "index_total": 49, "exact_match": True, "extra_in_index": 0, "missing_from_index": 0},
+    }
+    for d in run["provenance"]["corpus"]:  # the report table needs the full corpus rows
+        d.update({"sha256": "s" * 64, "document_id": "d"})
+    run["keyword"] = {k: keyword[k] for k in ("metrics", "latency", "failures", "queries")}
+    run["keyword"]["threshold_analysis"] = None
+    run["keyword"]["out_of_corpus"] = []
+    run["keyword"]["limitations"] = ["bm25"]
+    return run
+
+
+def test_strategy_results_splits_a_run_without_touching_the_semantic_layout() -> None:
+    run = two_strategy_run()
+
+    semantic = strategy_results(run, "semantic")
+    keyword = strategy_results(run, "keyword")
+
+    assert "keyword" not in semantic and semantic["metrics"] == run["metrics"] and semantic["run"]["strategy"] == "semantic"
+    assert keyword["run"]["strategy"] == "keyword" and keyword["metrics"] == run["keyword"]["metrics"] and keyword["threshold_analysis"] is None
+    assert keyword["provenance"] == run["provenance"] and keyword["config"] == run["config"] and "keyword" not in keyword
+    old_report = {k: v for k, v in run.items() if k not in ("keyword",)}
+    old_report["run"] = {"label": "old", "timestamp": "t", "query_count": 4}  # a report written before strategies existed
+    assert strategy_results(old_report, "semantic")["run"]["strategy"] == "semantic"
+    with pytest.raises(ValueError, match="no 'keyword' results"):
+        strategy_results(old_report, "keyword")
+
+
+def test_two_strategies_of_one_run_compare_and_render_as_a_strategy_comparison() -> None:
+    run = two_strategy_run()
+    cmp = compare_results(strategy_results(run, "semantic"), strategy_results(run, "keyword"))
+
+    assert (cmp["before"]["strategy"], cmp["after"]["strategy"]) == ("semantic", "keyword")
+    assert cmp["before"]["elasticsearch"] is None and cmp["after"]["elasticsearch"]["analyzer"] == "english"
+    assert cmp["verdict_counts"]["improved"] == 1 and cmp["verdict_counts"]["regressed"] == 1
+    md = render_comparison(cmp)
+    assert "# Retrieval strategy comparison — semantic → keyword" in md and "cosine similarity vs BM25" in md
+    assert "| strategy | semantic | keyword |" in md and "elasticsearch (after)" in md
+
+
+def test_keyword_report_renders_without_a_threshold_grid_and_with_the_index_provenance() -> None:
+    run = two_strategy_run()
+    md = render_markdown(strategy_results(run, "keyword"))
+
+    assert "# Retrieval evaluation — before — keyword strategy" in md
+    assert "Not computed for this strategy: BM25 scores are unbounded" in md and "| 0.50 |" not in md
+    assert "Elasticsearch `9.6.0` (Lucene `10.5.2`), index `credence_chunks`, analyzer `english`" in md
+    assert "49 indexed ids = 49 PostgreSQL ids" in md
+    assert "## Limitations" in md and "- bm25" in md
+    assert "compatible_documents asserted" not in md  # that line describes the semantic isolation check

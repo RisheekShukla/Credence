@@ -20,7 +20,7 @@ def client() -> Iterator[TestClient]:
     """App with an in-memory fake embedding model and no database: offline, no
     torch. The fake has the real model's 512-token limit so default chunking
     configs are valid, but an 8-dimensional output and a ~40-word vocabulary."""
-    app = create_app(model_loader=lambda: fake_model(max_tokens=512)[0], database=None)
+    app = create_app(model_loader=lambda: fake_model(max_tokens=512)[0], database=None, elasticsearch=None)
     with TestClient(app, client=LOOPBACK_CLIENT) as test_client:
         yield test_client
 
@@ -82,7 +82,7 @@ def db_conn(db_url: str) -> Iterator[psycopg.Connection]:
 def db_app(db_url: str, db_conn: psycopg.Connection):
     """App on the fake model at the real 384 dimensions, wired to the test DB."""
     model, backend = fake_model(dim=384, max_tokens=512)
-    app = create_app(model_loader=lambda: model, database=db_url)
+    app = create_app(model_loader=lambda: model, database=db_url, elasticsearch=None)
     app.state.fake_backend = backend
     return app
 

@@ -2,6 +2,7 @@
 running HTTP API.
 
     python scripts/evaluate_retrieval.py [--base-url http://127.0.0.1:8000] [--label NAME]
+    python scripts/evaluate_retrieval.py --label NAME --strategies semantic,keyword
 
 Steps: check the server and model; ingest the eight corpus PDFs (idempotent);
 verify their stored chunking config, chunker version and model fingerprint
@@ -12,6 +13,18 @@ to exactly those documents; run a separate top_k=5 latency pass; compute the
 metrics (app/retrieval_eval.py); write benchmarks/retrieval/<label>/results.json
 and report.md. results.json keeps per-query hits with their match decisions,
 so every metric can be recomputed without re-running inference.
+
+Strategies: `semantic` (POST /retrieval/search, always run; its results keep
+the top-level layout of every earlier report) and `keyword` (POST
+/retrieval/keyword, Elasticsearch BM25). For keyword the runner first talks to
+Elasticsearch directly (ELASTICSEARCH_URL) and verifies that the index the
+server uses holds EXACTLY the corpus chunk ids and nothing else (a clean,
+corpus-only index built with `scripts/index_chunks.py --recreate --only-corpus`),
+because any other indexed chunk would shape BM25's corpus statistics even when
+the document filter keeps it out of the results. It records the Elasticsearch
+version, index settings, mapping, analyzer and fingerprint in provenance, then
+writes results["keyword"], report-keyword.md and
+strategies-semantic-vs-keyword.{json,md}.
 """
 
 from __future__ import annotations
@@ -33,18 +46,24 @@ sys.path.insert(0, str(ROOT))
 from app import config  # noqa: E402
 from app.retrieval_eval import (  # noqa: E402
     K_VALUES,
+    STRATEGIES,
     TOP_K,
     Hit,
     Label,
     QueryEvaluation,
     aggregate,
+    compare_results,
     failures,
     latency_stats,
+    render_comparison,
     render_markdown,
     score_summary,
+    strategy_results,
     threshold_analysis,
     threshold_grid,
 )
+
+STRATEGY_PATHS = {"semantic": "/retrieval/search", "keyword": "/retrieval/keyword"}
 
 PDF_DIR = ROOT / "data" / "synthetic" / "corpus" / "pdf"
 QUERIES_FILE = ROOT / "data" / "synthetic" / "eval" / "queries.json"
@@ -63,6 +82,16 @@ LIMITATIONS = [
     "Chunk-level Precision@K has a low ceiling because each section is one chunk: a query with two labelled sections cannot exceed 0.4 at K=5.",
     "Latency is measured on this machine (CPU inference, local Docker PostgreSQL) and is comparable only with runs on the same host.",
     "The threshold analysis uses ground-truth labels the production system does not have; it describes the score distribution, it is not a decision rule.",
+]
+
+KEYWORD_LIMITATIONS = [
+    LIMITATIONS[0],
+    LIMITATIONS[1],
+    LIMITATIONS[3],
+    "BM25 scores are unbounded and depend on the corpus statistics (IDF, average chunk length); no threshold analysis is computed and scores are not comparable with cosine similarities.",
+    "The english analyzer stems and drops stop words but knows no synonyms: a paraphrase that shares no stem with the section text cannot match.",
+    "The index was verified to hold exactly the corpus chunks; a larger index would change the statistics and therefore the scores (not necessarily the ranks).",
+    "Latency is measured on this machine (local Docker Elasticsearch and PostgreSQL, no inference) and is comparable only with runs on the same host.",
 ]
 
 
@@ -128,13 +157,144 @@ def verify_benchmark_configuration(docs: list[dict], model: dict) -> dict:
     return {**INTENDED_CHUNKING, "chunker_version": config.CHUNKER_VERSION}
 
 
-def search(client: httpx.Client, query: str, top_k: int, document_ids: list[str]) -> tuple[dict, float]:
+def search(client: httpx.Client, strategy: str, query: str, top_k: int, document_ids: list[str]) -> tuple[dict, float]:
     t0 = time.perf_counter()
-    r = client.post("/retrieval/search", json={"query": query, "top_k": top_k, "document_ids": document_ids})
+    r = client.post(STRATEGY_PATHS[strategy], json={"query": query, "top_k": top_k, "document_ids": document_ids})
     ms = (time.perf_counter() - t0) * 1000
     if r.status_code != 200:
-        fail(f"search failed: HTTP {r.status_code} {r.text}")
+        fail(f"{strategy} search failed: HTTP {r.status_code} {r.text}")
     return r.json(), ms
+
+
+def corpus_chunk_ids(client: httpx.Client, docs: list[dict]) -> set[str]:
+    ids: set[str] = set()
+    for d in docs:
+        r = client.get(f"/documents/{d['document_id']}")
+        if r.status_code != 200:
+            fail(f"GET /documents/{d['document_id']} -> {r.status_code}")
+        ids |= {c["chunk_id"] for c in r.json()["chunks"]}
+    return ids
+
+
+def verify_keyword_index(client: httpx.Client, docs: list[dict], document_ids: list[str], es_url: str | None) -> dict:
+    """Talk to Elasticsearch directly and prove the benchmark is isolated:
+    the index the server searches must contain EXACTLY the corpus chunk ids
+    (exact set equality, not just equal counts) and carry the code's mapping
+    fingerprint. Returns the provenance block."""
+    from elasticsearch import Elasticsearch, helpers
+
+    from app.keyword_index import MAPPING_FINGERPRINT, elasticsearch_url, stored_mapping_fingerprint
+
+    probe = client.post(STRATEGY_PATHS["keyword"], json={"query": "probe", "top_k": 1, "document_ids": document_ids})
+    if probe.status_code != 200:
+        fail(f"keyword search is not available: HTTP {probe.status_code} {probe.text}")
+    served = probe.json()["index"]
+    if served["mapping_fingerprint"] != MAPPING_FINGERPRINT:
+        fail(f"server expects mapping fingerprint {served['mapping_fingerprint']}, this code {MAPPING_FINGERPRINT}: different code versions")
+    url = es_url or elasticsearch_url()
+    if not url:
+        fail(f"{config.ELASTICSEARCH_URL_ENV} is not set; the runner needs it to verify the index the server uses ({served['name']})")
+    index = served["name"]
+    pg_ids = corpus_chunk_ids(client, docs)
+
+    es = Elasticsearch(url, request_timeout=30)
+    try:
+        info = es.info()
+        if not es.indices.exists(index=index):
+            fail(f"index {index!r} does not exist at {url}; run: python scripts/index_chunks.py --recreate --only-corpus")
+        stored_fp = stored_mapping_fingerprint(dict(es.indices.get_mapping(index=index)), index)
+        settings = dict(es.indices.get_settings(index=index))[index]["settings"]["index"]
+        mapping = dict(es.indices.get_mapping(index=index))[index]["mappings"]
+        es_ids = {h["_id"] for h in helpers.scan(es, index=index, query={"query": {"match_all": {}}}, _source=False)}
+        total = int(es.count(index=index)["count"])
+    finally:
+        es.close()
+
+    if stored_fp != MAPPING_FINGERPRINT:
+        fail(f"index {index!r} was built from mapping fingerprint {stored_fp}, code expects {MAPPING_FINGERPRINT}; rebuild with scripts/index_chunks.py --recreate --only-corpus")
+    extra, missing = es_ids - pg_ids, pg_ids - es_ids
+    if extra or missing:
+        fail(f"index {index!r} is not a clean corpus-only index: {len(extra)} chunk ids in the index are not corpus chunks, "
+             f"{len(missing)} corpus chunks are not indexed. BM25 statistics would not describe the corpus. "
+             "Run: python scripts/index_chunks.py --recreate --only-corpus")
+    if total != len(pg_ids):
+        fail(f"index {index!r} count {total} != {len(pg_ids)} corpus chunks")
+    return {
+        "url": url, "version": info["version"]["number"], "lucene_version": info["version"]["lucene_version"],
+        "index": index, "analyzer": served["analyzer"], "query_fields": served["fields"],
+        "settings": {k: settings[k] for k in ("number_of_shards", "number_of_replicas")},
+        "mapping": mapping, "mapping_fingerprint": MAPPING_FINGERPRINT, "stored_mapping_fingerprint": stored_fp,
+        "isolation": {"postgres_chunk_ids": len(pg_ids), "index_chunk_ids": len(es_ids), "index_total": total,
+                      "exact_match": True, "extra_in_index": 0, "missing_from_index": 0},
+    }
+
+
+def check_isolation(strategy: str, qid: str, corpus: dict, docs: list[dict]) -> None:
+    n_docs, n_chunks = len(docs), sum(d["chunk_count"] for d in docs)
+    if strategy == "semantic":
+        if corpus["compatible_documents"] != n_docs or corpus["incompatible_documents"] != 0:
+            fail(f"{qid}: isolation broken: corpus block {corpus}")
+        return
+    if corpus["documents"] != n_docs or corpus["stored_chunks"] != n_chunks:
+        fail(f"{qid}: keyword corpus block does not describe the corpus: {corpus}")
+    if not (corpus["stored_chunks"] == corpus["indexed_chunks"] == corpus["index_total_chunks"]):
+        fail(f"{qid}: index is not corpus-only or is stale: stored {corpus['stored_chunks']}, indexed {corpus['indexed_chunks']}, index total {corpus['index_total_chunks']}")
+    if corpus["stale_hits_dropped"] != 0:
+        fail(f"{qid}: {corpus['stale_hits_dropped']} stale hits dropped; the index is behind PostgreSQL")
+
+
+def run_strategy(client: httpx.Client, strategy: str, queries: list[dict], docs: list[dict], document_ids: list[str]) -> dict:
+    """Every labelled query once at top_k=50, then the top-5 latency pass. Returns the per-strategy block."""
+    evaluations: list[QueryEvaluation] = []
+    raw_queries: list[dict] = []
+    top_k_latencies: list[float] = []
+    print(f"\n{strategy} ({STRATEGY_PATHS[strategy]})")
+    for q in queries:
+        body, ms = search(client, strategy, q["query"], TOP_K, document_ids)
+        corpus = body["corpus"]
+        check_isolation(strategy, q["id"], corpus, docs)
+        labels = [Label(r["document"], r["section"]) for r in q["relevant"]]
+        hits = [Hit.from_api(h) for h in body["results"]]
+        ev = QueryEvaluation.build(q["id"], q["type"], labels, hits)
+        evaluations.append(ev)
+        top_k_latencies.append(ms)
+        raw_queries.append({
+            "id": q["id"], "type": q["type"], "query": q["query"], "notes": q.get("notes"),
+            "labels": [{"document": l.document, "section": l.section} for l in labels],
+            "latency_ms": ms, "query_token_count": body.get("query_token_count"), "corpus": corpus,
+            "hits": [
+                {
+                    "rank": h.rank, "score": h.score, "chunk_id": h.chunk_id, "document": h.document,
+                    "chunk_index": h.chunk_index, "headings": list(h.headings),
+                    "matched_sections": [{"document": l.document, "section": l.section} for l in sorted(m, key=lambda x: (x.document, x.section))],
+                }
+                for h, m in zip(ev.hits, ev.matched)
+            ],
+        })
+        first = ev.first_relevant_rank() if ev.has_labels else None
+        top1 = f"top-1 {hits[0].score:.3f}" if hits else "no hits   "
+        print(f"  {q['id']} {q['type']:<14} {ms:6.0f} ms  {top1}  " + (f"first relevant rank {first}" if ev.has_labels else "out-of-corpus"))
+
+    top5_latencies = [search(client, strategy, q["query"], 5, document_ids)[1] for q in queries]
+    return {
+        "metrics": aggregate(evaluations),
+        "out_of_corpus": score_summary([e for e in evaluations if not e.has_labels]),
+        "threshold_analysis": threshold_analysis(evaluations, threshold_grid(**THRESHOLDS)) if strategy == "semantic" else None,
+        "latency": {"top_k_request": latency_stats(top_k_latencies), "top_5_reference": latency_stats(top5_latencies)},
+        "failures": failures(evaluations),
+        "limitations": LIMITATIONS if strategy == "semantic" else KEYWORD_LIMITATIONS,
+        "queries": raw_queries,
+    }
+
+
+def print_summary(strategy: str, block: dict) -> None:
+    overall = block["metrics"]["all_in_corpus"]["at_k"]
+    lat = block["latency"]["top_k_request"]
+    print(f"{strategy:<9} all in-corpus ({block['metrics']['all_in_corpus']['queries']} queries): "
+          f"hit@1 {overall['1']['hit_rate']:.3f}  recall@5 {overall['5']['section_recall']:.3f}  "
+          f"precision@5 {overall['5']['chunk_precision']:.3f}  MRR@10 {overall['10']['mrr']:.3f}  |  "
+          f"top-50 latency median {lat['median_ms']:.0f} ms, p95 {lat['p95_ms']:.0f} ms; failures {len(block['failures'])}: "
+          + ", ".join(f["query_id"] for f in block["failures"]))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -142,7 +302,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     parser.add_argument("--label", default=None, help="output folder name (default: UTC timestamp)")
     parser.add_argument("--out", default=str(OUT_DIR))
+    parser.add_argument("--strategies", default="semantic", help="comma-separated subset of semantic,keyword; semantic is always included")
+    parser.add_argument("--elasticsearch-url", default=None, help=f"for the keyword index check (default: ${config.ELASTICSEARCH_URL_ENV} / .env)")
     args = parser.parse_args(argv)
+    strategies = [s.strip() for s in args.strategies.split(",") if s.strip()]
+    unknown = [s for s in strategies if s not in STRATEGIES]
+    if unknown:
+        fail(f"unknown strategies {unknown}; choose from {list(STRATEGIES)}")
+    if "semantic" not in strategies:
+        strategies.insert(0, "semantic")  # the top-level layout of every report is the semantic run
+    strategies = [s for s in STRATEGIES if s in strategies]
 
     timestamp = datetime.now(timezone.utc).replace(microsecond=0)
     label = args.label or timestamp.strftime("%Y%m%dT%H%M%SZ")
@@ -166,41 +335,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"corpus: {len(docs)} documents, {sum(d['chunk_count'] for d in docs)} chunks "
               f"({sum(1 for d in docs if d['created'])} newly ingested), chunker version {config.CHUNKER_VERSION} verified")
 
+        elasticsearch = None
+        if "keyword" in strategies:
+            elasticsearch = verify_keyword_index(client, docs, document_ids, args.elasticsearch_url)
+            iso = elasticsearch["isolation"]
+            print(f"keyword index {elasticsearch['index']} on Elasticsearch {elasticsearch['version']}: {iso['index_chunk_ids']} indexed chunk ids "
+                  f"= exactly the {iso['postgres_chunk_ids']} corpus chunk ids (mapping fingerprint {elasticsearch['mapping_fingerprint'][:12]}... verified)")
+
         queries = json.loads(QUERIES_FILE.read_text(encoding="utf-8"))["queries"]
-        evaluations: list[QueryEvaluation] = []
-        raw_queries: list[dict] = []
-        top_k_latencies: list[float] = []
-        for q in queries:
-            body, ms = search(client, q["query"], TOP_K, document_ids)
-            corpus = body["corpus"]
-            if corpus["compatible_documents"] != len(docs) or corpus["incompatible_documents"] != 0:
-                fail(f"{q['id']}: isolation broken: corpus block {corpus}")
-            labels = [Label(r["document"], r["section"]) for r in q["relevant"]]
-            hits = [Hit.from_api(h) for h in body["results"]]
-            ev = QueryEvaluation.build(q["id"], q["type"], labels, hits)
-            evaluations.append(ev)
-            top_k_latencies.append(ms)
-            raw_queries.append({
-                "id": q["id"], "type": q["type"], "query": q["query"], "notes": q.get("notes"),
-                "labels": [{"document": l.document, "section": l.section} for l in labels],
-                "latency_ms": ms, "query_token_count": body["query_token_count"], "corpus": corpus,
-                "hits": [
-                    {
-                        "rank": h.rank, "score": h.score, "chunk_id": h.chunk_id, "document": h.document,
-                        "chunk_index": h.chunk_index, "headings": list(h.headings),
-                        "matched_sections": [{"document": l.document, "section": l.section} for l in sorted(m, key=lambda x: (x.document, x.section))],
-                    }
-                    for h, m in zip(ev.hits, ev.matched)
-                ],
-            })
-            first = ev.first_relevant_rank() if ev.has_labels else None
-            print(f"  {q['id']} {q['type']:<14} {ms:6.0f} ms  top-1 {hits[0].score:.3f}  " + (f"first relevant rank {first}" if ev.has_labels else "out-of-corpus"))
+        blocks = {s: run_strategy(client, s, queries, docs, document_ids) for s in strategies}
 
-        top5_latencies = [search(client, q["query"], 5, document_ids)[1] for q in queries]
-
-    thresholds = threshold_grid(**THRESHOLDS)
     results = {
-        "run": {"label": label, "timestamp": timestamp.isoformat(), "query_count": len(queries)},
+        "run": {"label": label, "timestamp": timestamp.isoformat(), "query_count": len(queries), "strategy": "semantic", "strategies": strategies},
         "config": {
             "base_url": args.base_url, "top_k": TOP_K, "k_values": list(K_VALUES), "threshold_grid": THRESHOLDS,
             "queries_file": str(QUERIES_FILE.relative_to(ROOT)), "coverage_k": 5, "irrelevant_k": 5,
@@ -213,27 +359,29 @@ def main(argv: list[str] | None = None) -> int:
             "queries_sha256": sha256_file(QUERIES_FILE),
             "corpus": [{k: d[k] for k in ("filename", "sha256", "document_id", "chunk_count", "created", "stored_chunker_version")} for d in docs],
             "corpus_sha256": hashlib.sha256("".join(d["sha256"] for d in docs).encode()).hexdigest(),
+            **({"elasticsearch": elasticsearch} if elasticsearch is not None else {}),
         },
-        "metrics": aggregate(evaluations),
-        "out_of_corpus": score_summary([e for e in evaluations if not e.has_labels]),
-        "threshold_analysis": threshold_analysis(evaluations, thresholds),
-        "latency": {"top_k_request": latency_stats(top_k_latencies), "top_5_reference": latency_stats(top5_latencies)},
-        "failures": failures(evaluations),
-        "limitations": LIMITATIONS,
-        "queries": raw_queries,
+        **blocks["semantic"],
+        **{s: blocks[s] for s in strategies if s != "semantic"},
     }
 
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "results.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
-    (out_dir / "report.md").write_text(render_markdown(results), encoding="utf-8")
+    (out_dir / "report.md").write_text(render_markdown(strategy_results(results, "semantic")), encoding="utf-8")
+    written = [out_dir / "results.json", out_dir / "report.md"]
+    for s in strategies:
+        if s == "semantic":
+            continue
+        (out_dir / f"report-{s}.md").write_text(render_markdown(strategy_results(results, s)), encoding="utf-8")
+        cmp = compare_results(strategy_results(results, "semantic"), strategy_results(results, s))
+        (out_dir / f"strategies-semantic-vs-{s}.json").write_text(json.dumps(cmp, indent=2), encoding="utf-8")
+        (out_dir / f"strategies-semantic-vs-{s}.md").write_text(render_comparison(cmp), encoding="utf-8")
+        written += [out_dir / f"report-{s}.md", out_dir / f"strategies-semantic-vs-{s}.md"]
 
-    overall = results["metrics"]["all_in_corpus"]["at_k"]
-    print(f"\nall in-corpus ({results['metrics']['all_in_corpus']['queries']} queries): "
-          f"hit@1 {overall['1']['hit_rate']:.3f}  recall@5 {overall['5']['section_recall']:.3f}  "
-          f"precision@5 {overall['5']['chunk_precision']:.3f}  MRR@10 {overall['10']['mrr']:.3f}")
-    lat = results["latency"]["top_k_request"]
-    print(f"top-50 latency: median {lat['median_ms']:.0f} ms, p95 {lat['p95_ms']:.0f} ms; failures: {len(results['failures'])}")
-    print(f"wrote {out_dir / 'results.json'} and {out_dir / 'report.md'}")
+    print()
+    for s in strategies:
+        print_summary(s, blocks[s])
+    print("wrote " + ", ".join(str(p) for p in written))
     return 0
 
 

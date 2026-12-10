@@ -318,3 +318,115 @@ def _search_in_snapshot(
         hits,
         [],
     )
+
+
+# --- Keyword retrieval support (Elasticsearch ranks, PostgreSQL hydrates) ------------------------
+
+
+@dataclass(frozen=True)
+class StoredChunk:
+    """A chunk with its document fields, as hydrated for a keyword hit (no score, no vector)."""
+
+    chunk_id: uuid.UUID
+    document_id: uuid.UUID
+    chunk_index: int
+    text: str
+    token_count: int
+    page_start: int
+    page_end: int
+    segments: list[dict[str, Any]]
+    headings: list[dict[str, Any]]
+    filename: str | None
+    sha256: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class KeywordCorpusCounts:
+    documents: int  # documents within the filter (any model: BM25 does not care about vector spaces)
+    stored_chunks: int  # their chunks in PostgreSQL
+
+
+_STORED_CHUNK_COLUMNS = (
+    "c.id AS chunk_id, c.document_id, c.chunk_index, c.text, c.token_count, c.page_start, c.page_end, "
+    "c.segments, c.headings, d.filename, d.sha256, d.created_at"
+)
+
+
+def missing_document_ids(conn: psycopg.Connection, document_ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    found = {r["id"] for r in conn.execute("SELECT id FROM documents WHERE id = ANY(%s)", (list(document_ids),)).fetchall()}
+    return [i for i in document_ids if i not in found]
+
+
+def keyword_corpus_counts(conn: psycopg.Connection, document_ids: list[uuid.UUID] | None) -> KeywordCorpusCounts:
+    ids = list(document_ids) if document_ids is not None else None
+    row = conn.execute(
+        "SELECT count(DISTINCT d.id) AS documents, count(c.id) AS stored_chunks "
+        "FROM documents d LEFT JOIN document_chunks c ON c.document_id = d.id "
+        "WHERE (%(ids)s::uuid[] IS NULL OR d.id = ANY(%(ids)s::uuid[]))",
+        {"ids": ids},
+    ).fetchone()
+    return KeywordCorpusCounts(documents=int(row["documents"]), stored_chunks=int(row["stored_chunks"]))
+
+
+def fetch_chunks_by_ids(conn: psycopg.Connection, chunk_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, StoredChunk]:
+    """The stored chunks for these ids, keyed by id. Ids that no longer exist are
+    simply absent: the caller decides what a stale id means."""
+    if not chunk_ids:
+        return {}
+    rows = conn.execute(
+        f"SELECT {_STORED_CHUNK_COLUMNS} FROM document_chunks c JOIN documents d ON d.id = c.document_id "
+        "WHERE c.id = ANY(%s)",
+        (list(chunk_ids),),
+    ).fetchall()
+    return {r["chunk_id"]: StoredChunk(**r) for r in rows}
+
+
+@dataclass(frozen=True)
+class IndexRow:
+    """Everything scripts/index_chunks.py puts into one Elasticsearch document."""
+
+    chunk_id: uuid.UUID
+    document_id: uuid.UUID
+    chunk_index: int
+    text: str
+    headings: list[str]
+    filename: str | None
+    sha256: str
+    chunker_version: str
+    model_fingerprint: str
+    token_count: int
+    page_start: int
+    page_end: int
+
+
+def iter_index_rows(conn: psycopg.Connection, sha256s: Sequence[str] | None = None, batch_size: int = 500):
+    """Stream chunks (optionally only those of the documents with these PDF
+    hashes) in (document_id, chunk_index) order through a server-side cursor,
+    so a large table never has to fit in memory at once."""
+    sql = (
+        "SELECT c.id AS chunk_id, c.document_id, c.chunk_index, c.text, c.headings, c.token_count, "
+        "       c.page_start, c.page_end, d.filename, d.sha256, d.chunker_version, d.model_fingerprint "
+        "FROM document_chunks c JOIN documents d ON d.id = c.document_id "
+        "WHERE (%(shas)s::text[] IS NULL OR d.sha256 = ANY(%(shas)s::text[])) "
+        "ORDER BY c.document_id, c.chunk_index"
+    )
+    with conn.cursor(name="index_rows") as cur:  # named cursor = server-side, fetched in batches
+        cur.itersize = batch_size
+        cur.execute(sql, {"shas": list(sha256s) if sha256s is not None else None})
+        for r in cur:
+            yield IndexRow(
+                chunk_id=r["chunk_id"], document_id=r["document_id"], chunk_index=r["chunk_index"], text=r["text"],
+                headings=[h["text"] for h in r["headings"]], filename=r["filename"], sha256=r["sha256"],
+                chunker_version=r["chunker_version"], model_fingerprint=r["model_fingerprint"],
+                token_count=r["token_count"], page_start=r["page_start"], page_end=r["page_end"],
+            )
+
+
+def all_chunk_ids(conn: psycopg.Connection, sha256s: Sequence[str] | None = None) -> set[uuid.UUID]:
+    rows = conn.execute(
+        "SELECT c.id FROM document_chunks c JOIN documents d ON d.id = c.document_id "
+        "WHERE (%(shas)s::text[] IS NULL OR d.sha256 = ANY(%(shas)s::text[]))",
+        {"shas": list(sha256s) if sha256s is not None else None},
+    ).fetchall()
+    return {r["id"] for r in rows}

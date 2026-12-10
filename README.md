@@ -2,7 +2,7 @@
 
 The ingestion half of Credence, an intelligent loan-processing assistant (a learning project on fictional lending policies and synthetic documents). A FastAPI service that extracts text from PDFs with PyMuPDF, chunks it with full source traceability (by characters or by embedding-model tokens), embeds the chunks with a local BAAI/bge-small-en-v1.5 model and stores documents, chunks and vectors in PostgreSQL + pgvector.
 
-Milestones so far: 1 upload validation and extraction; 2 structure-aware chunking; 3A local embedding model; 3B token-aware chunking; 3C embedding endpoints with a one-at-a-time inference gate; 4 PostgreSQL + pgvector persistence with persistent document/chunk IDs and exact-duplicate detection; 5 exact cosine retrieval with a synthetic evaluation corpus. No OCR, ANN index, hybrid search, reranking or LLM calls yet.
+Milestones so far: 1 upload validation and extraction; 2 structure-aware chunking; 3A local embedding model; 3B token-aware chunking; 3C embedding endpoints with a one-at-a-time inference gate; 4 PostgreSQL + pgvector persistence with persistent document/chunk IDs and exact-duplicate detection; 5 exact cosine retrieval with a synthetic evaluation corpus; 6–7 evaluation runner, baselines and the chunker v2 fix; 8 standalone Elasticsearch BM25 keyword retrieval, benchmarked side by side with the semantic search. No OCR, ANN index, hybrid search, reranking or LLM calls yet.
 
 ## Setup
 
@@ -31,6 +31,15 @@ python -m app.db migrate        # applies db/migrations/*.sql not yet applied
 
 `.env` is git-ignored and holds the only copy of the password; `docker compose` reads the `POSTGRES_*` variables, the app and the migrate command read `DATABASE_URL` (environment first, then `.env`). The container creates two databases on first start: `credence` (development) and `credence_test` (used by `pytest -m db`). Inspect with `docker compose exec db psql -U credence -d credence`.
 
+### Elasticsearch (optional, keyword retrieval)
+
+```bash
+docker compose up -d es                              # elasticsearch:9.6.0, 127.0.0.1:9201, 512 MB heap, 1 GB limit, own volume
+python scripts/index_chunks.py                       # create the credence_chunks index and bulk-index every stored chunk
+```
+
+The `es` service is a second, independent single-node cluster (security off, loopback-bound, synthetic data only): it shares nothing with a learning container on 9200. Allow about 1 GB of Docker memory for it. The app reads `ELASTICSEARCH_URL` and `ELASTICSEARCH_INDEX` (environment, then `.env`). **Elasticsearch is optional**: with `ELASTICSEARCH_URL` unset the service starts normally and `POST /retrieval/keyword` answers `503 keyword_search_unavailable`; when it is set but the node is unreachable, startup fails fast like it does for the database.
+
 ## Run
 
 ```bash
@@ -52,9 +61,10 @@ pytest              # offline: no model download, no database, torch is never im
 pytest -m model     # real-model tests for BAAI/bge-small-en-v1.5 (downloads ~134 MB the first time)
 pytest -m db        # persistence + retrieval tests against credence_test (needs docker compose up -d and TEST_DATABASE_URL)
 pytest -m model_db -s   # real model + test database: ingests the synthetic corpus, prints the retrieval smoke report
+pytest -m es        # real Elasticsearch node + test database: index lifecycle, bulk indexing, analyzer, tie-breaks, _explain
 ```
 
-The tests build their PDFs in memory with PyMuPDF, so the repo has no binary fixtures. Database tests truncate every table before each test, so they refuse to run unless `TEST_DATABASE_URL` names a database ending in `_test`; they skip (with the reason) when it is unset or unreachable.
+The tests build their PDFs in memory with PyMuPDF, so the repo has no binary fixtures. Database tests truncate every table before each test, so they refuse to run unless `TEST_DATABASE_URL` names a database ending in `_test`; they skip (with the reason) when it is unset or unreachable. Elasticsearch tests delete and recreate the index named by `TEST_ELASTICSEARCH_INDEX` (default `credence_chunks_test`) and refuse any name that does not end in `_test`.
 
 ## API
 
@@ -268,9 +278,39 @@ Response: `query`, `query_token_count`, `model`, `top_k`, `document_ids`, a `cor
 
 Errors: `422 empty_query` / `query_too_long` / `unknown_document_ids` / validation; `503 inference_queue_*` or `database_unavailable`.
 
+### `POST /retrieval/keyword` (Elasticsearch BM25)
+
+Same request shape as `/retrieval/search` (`query`, `top_k` 1–50, optional `document_ids`, `[]` rejected, unknown ids → 422), but no embedding, no inference gate and **no token budget**: a blank query is `422 empty_query`, the only length cap is the 10,000-character request limit, and the text is analyzed by the index's analyzer. **PostgreSQL remains the source of truth.** Elasticsearch only ranks; every hit is then loaded from PostgreSQL by chunk id, so the response carries exactly the stored chunk (same `text`, `segments`, `heuristic_headings`, `document` fields as the semantic hits) in **Elasticsearch's order** with its BM25 `score`. The index is filled by a script, never at ingest time.
+
+Flow: (1) one short read transaction validates `document_ids` and counts the documents and chunks within the filter; (2) with no connection held, three Elasticsearch calls: the search, a filtered count and a total count; (3) one short read loads the ranked chunk ids from PostgreSQL. A ranked id that no longer exists in PostgreSQL (deleted since indexing) is dropped and counted; the remaining ranks are renumbered. The `corpus` block keeps four numbers apart on purpose: `stored_chunks` (PostgreSQL, within the filter), `indexed_chunks` (the index, within the filter), `index_total_chunks` (the whole index: every indexed chunk shapes BM25's IDF and average length even when a filter hides it from the results), `matching_hits` (chunks that matched the query before `top_k`), plus `stale_hits_dropped`. The `index` block names the index, analyzer, query fields and the mapping fingerprint the code expects.
+
+The Query DSL (`app/keyword_index.py: search_body`):
+
+```json
+{"query": {"bool": {
+   "must":   [{"multi_match": {"query": "...", "fields": ["text", "headings^2"], "type": "best_fields"}}],
+   "filter": [{"terms": {"document_id": ["<uuid>", "..."]}}]}},
+ "size": 5, "track_total_hits": true, "_source": false,
+ "sort": [{"_score": "desc"}, {"document_id": "asc"}, {"chunk_index": "asc"}]}
+```
+
+`best_fields` scores `text` and `headings` separately with BM25 and keeps the better one (a heading match counts double). The `filter` clause narrows the candidates without touching the score. Equal scores are ordered by `(document_id, chunk_index)`, so ties come back in the same order as the SQL search. `_source: false` because the hit is hydrated from PostgreSQL anyway.
+
+Index definition (one shard, no replicas, `dynamic: strict`): `chunk_id`, `document_id`, `filename`, `sha256`, `chunker_version`, `model_fingerprint`, `heading_path` as `keyword`; `chunk_index`, `token_count`, `page_start`, `page_end` as `integer`; `indexed_at` as `date`; `text` and `headings` as `text` with the **`english`** analyzer (standard tokenizer, lowercase, possessive stripping, stop words, stemming: `"processing fees"` → `process`, `fee`, so it matches "processing fee"), and `text.standard` with the `standard` analyzer (indexed for later experiments, not queried). The `_id` of every document is the PostgreSQL chunk UUID. A SHA-256 over the settings and mapping (`mapping_fingerprint`) is stored in the mapping's `_meta`, so the script and the runner can tell an index built from another definition apart. Trade-off chosen: `english` finds inflections and ignores function words, which helps short policy questions, but it cannot see synonyms (a paraphrase that shares no stem with the section text does not match) and it folds distinct words with a common stem (`applies` → `appli`, `applicant` → `applic`).
+
+```bash
+python scripts/index_chunks.py                        # create credence_chunks if missing, index every stored chunk
+python scripts/index_chunks.py --only-corpus          # only the eight synthetic corpus documents (matched by PDF sha256)
+python scripts/index_chunks.py --recreate --only-corpus   # delete + recreate the index first: a clean, corpus-only index
+```
+
+The script streams chunks from PostgreSQL through a server-side cursor in batches of 500 and sends them with `helpers.streaming_bulk(raise_on_error=False)`, so one rejected document (for example a field the strict mapping does not know) is printed with its id and reason, the rest still go in, and the exit status is 1. It is **idempotent**: the same `_id` is overwritten (`created 55` the first time, `updated 55` the second), never duplicated. What idempotence does not do: a chunk deleted from PostgreSQL stays in the index. After every run the script compares the ids in the index with the ids in PostgreSQL and reports the stale and missing ones; `--recreate` is the way to a clean index, and it refuses any index whose name does not start with `credence_`, so a learning index on a shared node can never be deleted by a mistyped `ELASTICSEARCH_INDEX`. An existing index whose stored fingerprint differs from the code's is refused without `--recreate`.
+
+Errors: `422 empty_query` / `unknown_document_ids` / validation; `503 keyword_search_unavailable` (not configured, or the node is unreachable / timed out), `503 keyword_index_missing` (run the script), `503 database_unavailable`; any other Elasticsearch failure is `500 keyword_search_error` with the detail kept server-side.
+
 ### Retrieval Playground (`/playground`)
 
-A disposable, local-only developer page (plain HTML/CSS/JS in `app/static/playground/`, served by `app/playground.py`, hidden from the OpenAPI schema) for exploring search results without reading raw JSON. **Access**: every path under `/playground` answers 404 unless the TCP peer is the loopback interface (`LoopbackOnly` middleware; verified from a LAN address). Hiding from OpenAPI is not access control. Do not expose the service through a reverse proxy, which would make every client look local. **Rendering**: all API data (chunk text, headings, filenames, metadata) is inserted with `textContent`, never as HTML; verified with a PDF containing `<script>` and `onerror` payloads, and enforced by a test that forbids HTML-interpreting sinks in the script. It only calls the public endpoints: `GET /embeddings/model`, `GET /documents`, `POST /retrieval/search`, plus `GET /playground/eval-queries`, which serves `data/synthetic/eval/queries.json` as presets. Pick a labelled query to see its expected sections next to the actual hits; set Top-K and an optional document filter; the **similarity threshold slider is applied in the browser only** (rejected chunks stay visible but muted, no request is made and the API has no threshold). Each card shows rank, score bar, full chunk text, headings, pages, token count, chunk id, source segments and raw JSON. Results are rendered from a list of "runs" so later strategies (hybrid, RRF, reranking) can be compared side by side with their own latency and scores.
+A disposable, local-only developer page (plain HTML/CSS/JS in `app/static/playground/`, served by `app/playground.py`, hidden from the OpenAPI schema) for exploring search results without reading raw JSON. **Access**: every path under `/playground` answers 404 unless the TCP peer is the loopback interface (`LoopbackOnly` middleware; verified from a LAN address). Hiding from OpenAPI is not access control. Do not expose the service through a reverse proxy, which would make every client look local. **Rendering**: all API data (chunk text, headings, filenames, metadata) is inserted with `textContent`, never as HTML; verified with a PDF containing `<script>` and `onerror` payloads, and enforced by a test that forbids HTML-interpreting sinks in the script. It only calls the public endpoints: `GET /embeddings/model`, `GET /documents`, `POST /retrieval/search`, `POST /retrieval/keyword`, plus `GET /playground/eval-queries`, which serves `data/synthetic/eval/queries.json` as presets. Tick the **strategies** to compare (semantic cosine, keyword BM25): each selected one is sent the same request concurrently and gets its own column with its own diagnostics and latency, and the "expected vs actual" table shows the rank and score per strategy; a strategy that fails (for example `503 keyword_search_unavailable`) shows its error in its column without hiding the other. Pick a labelled query to see its expected sections next to the actual hits; set Top-K and an optional document filter; the **similarity threshold slider is applied in the browser only, to cosine scores only** (rejected chunks stay visible but muted, no request is made and the API has no threshold); BM25 scores are unbounded, so their bar is relative to the column's best score. Each card shows rank, score bar, full chunk text, headings, pages, token count, chunk id, source segments and raw JSON.
 
 ### Synthetic corpus and labelled queries
 
@@ -297,7 +337,20 @@ The threshold analysis is **diagnostic**: it uses ground-truth labels the produc
 python scripts/compare_retrieval.py baseline-2026-12-09 title-merge-2026-12-09
 ```
 
-compares two runs: it **refuses** unless corpus hash, queries hash, model fingerprint and the evaluation configuration (K values, top_k, threshold grid, intended chunking) are identical, so only the code commit and the chunking algorithm may differ. It writes `comparison-vs-<before>.{json,md}` into the later run's folder: metric deltas per query type, latency deltas, chunk counts per document, title-only chunks among the hits, a per-query table (first relevant rank, section recall@5, chunk precision@5, top-1 score, verdict improved / regressed / mixed / unchanged) and the failure sets (fixed, new, persisting).
+compares two runs: it **refuses** unless corpus hash, queries hash, model fingerprint and the evaluation configuration (K values, top_k, threshold grid, intended chunking) are identical, so only the code commit, the chunking algorithm and the retrieval strategy may differ. It writes `comparison-vs-<before>.{json,md}` into the later run's folder: metric deltas per query type, latency deltas, chunk counts per document, title-only chunks among the hits, a per-query table (first relevant rank, section recall@5, chunk precision@5, top-1 score, verdict improved / regressed / mixed / unchanged) and the failure sets (fixed, new, persisting).
+
+#### Benchmarking both strategies
+
+```bash
+python scripts/index_chunks.py --recreate --only-corpus                 # clean, corpus-only index
+python scripts/evaluate_retrieval.py --label NAME --strategies semantic,keyword
+python scripts/compare_retrieval.py NAME NAME --before-strategy semantic --after-strategy keyword   # (also written by the runner)
+python scripts/compare_retrieval.py OLD NEW --strategy keyword          # keyword vs keyword across commits
+```
+
+With `--strategies semantic,keyword` the runner sends every labelled query to both endpoints with the same `document_ids`. Before the keyword pass it talks to Elasticsearch directly and **proves the benchmark is isolated**: the index the server searches must hold exactly the corpus chunk ids (exact set equality with the ids read back through `GET /documents/{id}`, not just an equal count) and carry the code's mapping fingerprint, because any other indexed chunk would change BM25's corpus statistics even when the document filter keeps it out of the results. Every keyword response is then checked for `stored_chunks == indexed_chunks == index_total_chunks` and `stale_hits_dropped == 0`. The Elasticsearch version, Lucene version, index settings, full mapping, analyzer, query fields and both fingerprints go into `provenance.elasticsearch`.
+
+Layout of a two-strategy `results.json`: the semantic results keep the top-level keys of every earlier report (so old reports still compare), the keyword results are nested under `"keyword"` with the same keys, and `run.strategies` lists what ran. The runner also writes `report-keyword.md` and `strategies-semantic-vs-keyword.{json,md}` (ranks and label metrics are comparable across strategies; scores are not). BM25 scores are unbounded, so no threshold analysis is computed for the keyword strategy. `benchmarks/retrieval/keyword-2026-12-10/` is the first such run: on the 32 in-corpus queries keyword BM25 scored Hit Rate@1 0.812 vs 0.938, Section Recall@5 0.891 vs 0.969 and MRR@10 0.855 vs 0.958 against the semantic search; it fixed the two multi-section failures q25 and q27 (exact section vocabulary in the question) and lost on three of six paraphrases, one direct query and two hard negatives (no shared stem, or a shared stem in the wrong section).
 
 ## Embeddings (library)
 
@@ -360,15 +413,16 @@ app/
   embedding.py   local embedding model: identity, limits, inference, output checks
   inference.py   InferenceGate: one forward pass at a time, bounded waiting line, timeout
   db.py          DATABASE_URL/.env loading, connection pool, startup schema check, `python -m app.db migrate`
-  repository.py  plain-SQL reads/writes for documents and chunks (one transaction per ingest); exact cosine search
+  repository.py  plain-SQL reads/writes for documents and chunks (one transaction per ingest); exact cosine search; hydration + index rows
+  keyword_index.py  Elasticsearch index definition + fingerprint, Query DSL, client lifecycle and error translation (BM25 keyword search)
   schemas.py     Pydantic request/response models
-  api.py         /documents/{extract,chunk,embed,ingest}, GET /documents[/{id}], /embeddings/{query,model}, /retrieval/search
+  api.py         /documents/{extract,chunk,embed,ingest}, GET /documents[/{id}], /embeddings/{query,model}, /retrieval/{search,keyword}
   playground.py  /playground developer page (static HTML/CSS/JS in app/static/playground/, hidden from the schema)
   retrieval_eval.py  pure evaluation metrics (matching, Hit/Recall/Precision/MRR@K, threshold views, latency, report)
   main.py        app factory (lifespan loads the model once, opens the pool) + `app` entrypoint
 db/migrations/   numbered SQL migrations (0001_initial.sql)
-docker-compose.yml, docker/initdb/   local pgvector/pgvector:pg17 on 127.0.0.1:5432; creates credence + credence_test
-.env.example     template for the git-ignored .env (password, DATABASE_URL, TEST_DATABASE_URL)
+docker-compose.yml, docker/initdb/   local pgvector/pgvector:pg17 on 127.0.0.1:5432 (creates credence + credence_test) and elasticsearch:9.6.0 on 127.0.0.1:9201
+.env.example     template for the git-ignored .env (password, DATABASE_URL, TEST_DATABASE_URL, ELASTICSEARCH_URL/INDEX, TEST_ELASTICSEARCH_INDEX)
 tests/
   pdf_builders.py  in-memory PDF builders
   conftest.py      TestClient fixture (no DB) and the db fixtures (migrated, truncated *_test database)
@@ -376,7 +430,10 @@ tests/
   test_persistence_offline.py  503 without a DB, fail-fast startup, .env loading, migration numbering
   test_retrieval.py            search SQL with hand-built vectors (ranking, ties, filters, snapshot), endpoint contract (pytest -m db)
   test_retrieval_model.py      real model + DB: ingests the synthetic corpus, prints the labelled-query report (pytest -m model_db)
-  test_retrieval_eval.py       metric definitions on hand-built hits (empty results, multi-section, thresholds, report)
+  test_retrieval_eval.py       metric definitions on hand-built hits (empty results, multi-section, thresholds, report, comparisons, strategies)
+  test_keyword_search.py       index definition, Query DSL, error translation, optional wiring (offline, fake client)
+  test_keyword_search_db.py    /retrieval/keyword on the test database with a fake Elasticsearch client: order, stale ids, counts, errors (pytest -m db)
+  test_keyword_index_es.py     real node: strict mapping + fingerprint, idempotent bulk, stale ids, bulk failure, analyzer, ties, _explain (pytest -m es)
 data/synthetic/
   corpus/*.txt   fictional eight-part lending policy manual; corpus/pdf/ its deterministic PDF renders
   eval/queries.json  36 labelled retrieval queries (direct, paraphrase, multi-section, hard-negative, out-of-corpus)
@@ -396,7 +453,9 @@ scripts/
   benchmark_embedding.py  measured load time, memory and latency
   demo_similarity.py      query vs relevant/unrelated passage scores
   synthetic_corpus.py     build (deterministic PDFs) and ingest (idempotent) the synthetic corpus
-  evaluate_retrieval.py   reproducible retrieval evaluation over HTTP -> benchmarks/retrieval/<label>/
-benchmarks/retrieval/     committed evaluation baselines (results.json + report.md)
+  evaluate_retrieval.py   reproducible retrieval evaluation over HTTP, one or both strategies -> benchmarks/retrieval/<label>/
+  compare_retrieval.py    delta report between two runs (or two strategies of one run); refuses non-comparable runs
+  index_chunks.py         idempotent bulk indexing of stored chunks into Elasticsearch (--only-corpus, --recreate)
+benchmarks/retrieval/     committed evaluation baselines (results.json + report.md, keyword reports and strategy comparisons)
 benchmarks/               benchmark results from this machine
 ```
