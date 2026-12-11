@@ -5,13 +5,14 @@
  *   search: one request per selected strategy, in parallel:
  *             semantic  POST /retrieval/search   (pgvector exact cosine)
  *             keyword   POST /retrieval/keyword  (Elasticsearch BM25)
+ *             hybrid    POST /retrieval/hybrid   (Reciprocal Rank Fusion of both; candidate depth + k from the controls)
  *           -> one "run" {key, strategy, latencyMs, response | error} each
  *   threshold slider: re-renders acceptance from the stored runs, no request.
  *
  * `state.runs` is a list rendered as side-by-side columns, each with its own
  * diagnostics, latency and scores; a failing strategy shows its error in its
- * own column instead of hiding the others. Later strategies (hybrid, RRF,
- * reranking) are more entries in STRATEGIES.
+ * own column instead of hiding the others. Later strategies (reranking) are
+ * more entries in STRATEGIES.
  */
 (() => {
   "use strict";
@@ -22,6 +23,7 @@
   const STRATEGIES = {
     semantic: { path: "/retrieval/search", title: "semantic · exact cosine (pgvector <=>)", scoreKind: "cosine" },
     keyword: { path: "/retrieval/keyword", title: "keyword · BM25 (Elasticsearch)", scoreKind: "bm25" },
+    hybrid: { path: "/retrieval/hybrid", title: "hybrid · RRF (semantic + keyword)", scoreKind: "rrf" },
   };
 
   const state = {
@@ -137,6 +139,9 @@
   async function runStrategy(key, body) {
     const def = STRATEGIES[key];
     const run = { key, strategy: def.title, scoreKind: def.scoreKind, latencyMs: 0, response: null, error: null };
+    if (key === "hybrid") {  // the fusion parameters apply to this strategy only
+      body = { ...body, candidate_depth: parseInt($("#depth").value, 10), rrf_k: parseInt($("#rrfk").value, 10) };
+    }
     const t0 = performance.now();
     try {
       const r = await fetch(def.path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -214,6 +219,28 @@
         stat("top_k", res.top_k),
         stat("model", `${res.model.name.split("/").pop()} · ${res.model.fingerprint.slice(0, 8)}`),
       );
+    } else if (run.scoreKind === "rrf") {
+      const s = res.strategies.semantic, k = res.strategies.keyword, f = res.fusion;
+      const degraded = res.degraded;
+      const d = stat("keyword strategy", degraded ? `${k.status}: ${k.error_message || k.error_code}` : "ok", degraded);
+      if (degraded) d.classList.add("degraded");
+      into.append(
+        stat("request latency (browser)", `${run.latencyMs.toFixed(0)} ms`),
+        stat("semantic / keyword (server)", `${s.latency_ms.toFixed(0)} / ${k.latency_ms.toFixed(0)} ms`),
+        stat("candidate depth · k", `${f.candidate_depth} · ${f.k}`),
+        stat("candidates semantic / keyword", `${s.candidates} / ${k.candidates}`, s.candidates < f.candidate_depth || k.candidates < f.candidate_depth),
+        stat("fused · in both", `${f.fused_candidates} · ${f.both_strategies}`),
+        stat("returned", `${res.results.length} of top_k ${res.top_k}`),
+        d,
+        stat("compatible / incompatible docs", `${s.corpus.compatible_documents} / ${s.corpus.incompatible_documents}`, s.corpus.incompatible_documents > 0),
+      );
+      if (k.corpus) {  // index synchronization diagnostics are kept: the fingerprint filter does not prove the index is in sync
+        into.append(
+          stat("stored / indexed chunks", `${k.corpus.stored_chunks} / ${k.corpus.indexed_chunks}`, k.corpus.indexed_chunks !== k.corpus.stored_chunks),
+          stat("index total chunks", k.corpus.index_total_chunks, k.corpus.index_total_chunks !== k.corpus.stored_chunks),
+          stat("keyword matching / stale dropped", `${k.corpus.matching_hits} / ${k.stale_hits_dropped}`, k.stale_hits_dropped > 0),
+        );
+      }
     } else {
       // Four different numbers, kept apart on purpose: what PostgreSQL holds,
       // what the index holds, what matched the query, and what was stale.
@@ -275,8 +302,10 @@
           : c.compatible_documents === 0 ? "no results: the database has no documents (within the filter)"
           : "no results: no chunks matched the filter";
       } else if (run.scoreKind === "bm25") {
-        why = c.indexed_chunks === 0 ? (c.stored_chunks === 0 ? "no results: no chunks stored (within the filter)" : "no results: the chunks are stored but not indexed (run scripts/index_chunks.py)")
+        why = c.indexed_chunks === 0 ? (c.stored_chunks === 0 ? "no results: no chunks stored (within the filter)" : "no results: the chunks are stored but not indexed (start the outbox worker: python -m app.outbox run)")
           : "no results: no indexed chunk shares a term with the query (after analysis: stemming, stop words)";
+      } else if (run.scoreKind === "rrf") {
+        why = "no results: neither strategy returned a candidate" + (run.response.degraded ? " (keyword strategy degraded)" : "");
       }
       col.append(el("div", "panel muted", why));
       return col;
@@ -291,11 +320,14 @@
     const cosine = run.scoreKind === "cosine";
     const accepted = cosine ? hit.score >= state.threshold : true;  // the threshold is a cosine threshold
     node.classList.toggle("rejected", !accepted);
-    node.classList.toggle("bm25", !cosine);
+    node.classList.toggle("bm25", run.scoreKind === "bm25");
+    node.classList.toggle("rrf", run.scoreKind === "rrf");
     node.classList.toggle("expected-hit", isExpected(hit));
     node.querySelector(".rank").textContent = `#${hit.rank}`;
-    // Cosine: the bar maps [0,1] onto the width (negatives clamp to 0). BM25 is
-    // unbounded, so the bar is relative to the column's best score.
+    // Cosine is in [-1, 1]: the bar maps [0, 1] onto the width and clamps
+    // negatives to 0 (unit-length text embeddings score above 0 in practice).
+    // BM25 and fused RRF scores are not on a fixed scale, so their bar is
+    // relative to the column's best score.
     const pct = cosine ? Math.max(0, Math.min(1, hit.score)) * 100 : (maxScore > 0 ? (hit.score / maxScore) * 100 : 0);
     node.querySelector(".scorefill").style.width = `${pct}%`;
     node.querySelector(".scoremark").style.left = `${state.threshold * 100}%`;
@@ -305,11 +337,23 @@
     if (cosine) {
       acc.textContent = accepted ? "accepted" : `rejected < ${state.threshold.toFixed(2)}`;
       acc.className = `accept ${accepted ? "ok" : "no"}`;
+    } else if (run.scoreKind === "rrf") {
+      acc.textContent = "RRF · no threshold";
+      acc.className = "accept no";
     } else {
       acc.textContent = "BM25 · no threshold";
       acc.className = "accept no";
     }
     node.querySelector(".doc").textContent = hit.document.filename || "(no filename)";
+    if (hit.contributions) {  // explainability: which strategy ranked this chunk where, and what each added
+      const box = el("div", "contribs");
+      for (const name of ["semantic", "keyword"]) {
+        const c = hit.contributions[name];
+        box.append(c ? el("span", "contrib", `${name} #${c.rank} · ${c.score.toFixed(name === "semantic" ? 3 : 2)} · +${c.rrf.toFixed(5)}`)
+                     : el("span", "contrib absent", `${name}: not in candidates`));
+      }
+      node.querySelector(".card-head").after(box);
+    }
 
     const headings = node.querySelector(".headings");
     if (hit.heuristic_headings.length) for (const h of hit.heuristic_headings) headings.append(el("span", "crumb", h.text));

@@ -3,6 +3,7 @@ running HTTP API.
 
     python scripts/evaluate_retrieval.py [--base-url http://127.0.0.1:8000] [--label NAME]
     python scripts/evaluate_retrieval.py --label NAME --strategies semantic,keyword
+    python scripts/evaluate_retrieval.py --label NAME --strategies semantic,keyword,hybrid --hybrid-depths 10,20,50
 
 Steps: check the server and model; ingest the eight corpus PDFs (idempotent);
 verify their stored chunking config, chunker version and model fingerprint
@@ -25,6 +26,14 @@ the document filter keeps it out of the results. It records the Elasticsearch
 version, index settings, mapping, analyzer and fingerprint in provenance, then
 writes results["keyword"], report-keyword.md and
 strategies-semantic-vs-keyword.{json,md}.
+
+`hybrid` (POST /retrieval/hybrid, Reciprocal Rank Fusion) runs once per value
+of --hybrid-depths (default 20) and is stored under results["hybrid_d<N>"]: the
+candidate depth is part of the block name, never implicit, and never raised to
+satisfy top_k. Every hybrid request asks for allow_degraded=false, so a run can
+never silently measure semantic-only results, and both strategy blocks of every
+response are checked for isolation (8 compatible documents; stored = indexed =
+index total, no stale hits). strategies-sweep.md tabulates every block.
 """
 
 from __future__ import annotations
@@ -48,6 +57,7 @@ from app.retrieval_eval import (  # noqa: E402
     K_VALUES,
     STRATEGIES,
     TOP_K,
+    hybrid_depth,
     Hit,
     Label,
     QueryEvaluation,
@@ -57,13 +67,17 @@ from app.retrieval_eval import (  # noqa: E402
     latency_stats,
     render_comparison,
     render_markdown,
+    render_strategy_sweep,
     score_summary,
     strategy_results,
     threshold_analysis,
     threshold_grid,
 )
 
-STRATEGY_PATHS = {"semantic": "/retrieval/search", "keyword": "/retrieval/keyword"}
+STRATEGY_PATHS = {"semantic": "/retrieval/search", "keyword": "/retrieval/keyword", "hybrid": "/retrieval/hybrid"}
+RRF_K = config.RRF_DEFAULT_K
+FOCUS_QUERIES = ("q25", "q27", "q28", "q09", "q19", "q20", "q23", "q29", "q31")
+"""Marked in the sweep table: the multi-section failures of the semantic baseline (q25, q27, q28) and the queries the keyword strategy regressed."""
 
 PDF_DIR = ROOT / "data" / "synthetic" / "corpus" / "pdf"
 QUERIES_FILE = ROOT / "data" / "synthetic" / "eval" / "queries.json"
@@ -95,17 +109,38 @@ KEYWORD_LIMITATIONS = [
 ]
 
 
+HYBRID_LIMITATIONS = [
+    LIMITATIONS[0],
+    LIMITATIONS[1],
+    LIMITATIONS[3],
+    "Fused RRF scores are sums of 1/(k + rank) terms: not similarities, not comparable with cosine or BM25 values, no threshold analysis.",
+    "The fused list holds at most (semantic candidates + keyword candidates) distinct chunks; with a small candidate depth, metrics at large K see a shorter list rather than a deeper fetch (by design).",
+    "RRF ignores score magnitudes: a strongly matched single-strategy chunk can rank below two weakly matched chunks the strategies agree on.",
+    "Latency is the slower of the two concurrent strategies plus one hydration (measured on this machine; comparable only with runs on the same host).",
+]
+
+
+def endpoint_and_body(strategy: str, query: str, top_k: int, document_ids: list[str]) -> tuple[str, dict]:
+    body = {"query": query, "top_k": top_k, "document_ids": document_ids}
+    depth = hybrid_depth(strategy)
+    if depth is not None:
+        return STRATEGY_PATHS["hybrid"], {**body, "candidate_depth": depth, "rrf_k": RRF_K, "allow_degraded": False}
+    return STRATEGY_PATHS[strategy], body
+
+
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def git(*args: str) -> str:
-    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    # rstrip only: a `git status --porcelain` line starts with the status columns, and " M app/x.py"
+    # must keep its leading space or the path below loses its first character.
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout.rstrip("\r\n")
 
 
 def provenance_code() -> tuple[str, list[str]]:
     commit = git("rev-parse", "HEAD")
-    dirty = [line[3:] for line in git("status", "--porcelain").splitlines()]
+    dirty = [line[3:] for line in git("status", "--porcelain").splitlines() if line.strip()]
     return commit, dirty
 
 
@@ -158,8 +193,9 @@ def verify_benchmark_configuration(docs: list[dict], model: dict) -> dict:
 
 
 def search(client: httpx.Client, strategy: str, query: str, top_k: int, document_ids: list[str]) -> tuple[dict, float]:
+    path, body = endpoint_and_body(strategy, query, top_k, document_ids)
     t0 = time.perf_counter()
-    r = client.post(STRATEGY_PATHS[strategy], json={"query": query, "top_k": top_k, "document_ids": document_ids})
+    r = client.post(path, json=body)
     ms = (time.perf_counter() - t0) * 1000
     if r.status_code != 200:
         fail(f"{strategy} search failed: HTTP {r.status_code} {r.text}")
@@ -235,6 +271,14 @@ def check_isolation(strategy: str, qid: str, corpus: dict, docs: list[dict]) -> 
         if corpus["compatible_documents"] != n_docs or corpus["incompatible_documents"] != 0:
             fail(f"{qid}: isolation broken: corpus block {corpus}")
         return
+    if hybrid_depth(strategy) is not None:  # `corpus` is the whole hybrid response here: check both strategy blocks
+        if corpus["degraded"] or corpus["strategies"]["keyword"]["status"] != "ok":
+            fail(f"{qid}: hybrid response is degraded: {corpus['strategies']['keyword']}")
+        check_isolation("semantic", qid, corpus["strategies"]["semantic"]["corpus"], docs)
+        check_isolation("keyword", qid, corpus["strategies"]["keyword"]["corpus"], docs)
+        if corpus["fusion"]["candidate_depth"] != hybrid_depth(strategy) or corpus["fusion"]["k"] != RRF_K:
+            fail(f"{qid}: server fused with {corpus['fusion']}, the run asked for depth {hybrid_depth(strategy)}, k {RRF_K}")
+        return
     if corpus["documents"] != n_docs or corpus["stored_chunks"] != n_chunks:
         fail(f"{qid}: keyword corpus block does not describe the corpus: {corpus}")
     if not (corpus["stored_chunks"] == corpus["indexed_chunks"] == corpus["index_total_chunks"]):
@@ -248,11 +292,20 @@ def run_strategy(client: httpx.Client, strategy: str, queries: list[dict], docs:
     evaluations: list[QueryEvaluation] = []
     raw_queries: list[dict] = []
     top_k_latencies: list[float] = []
-    print(f"\n{strategy} ({STRATEGY_PATHS[strategy]})")
+    depth = hybrid_depth(strategy)
+    candidates: list[dict] = []
+    print(f"\n{strategy} ({endpoint_and_body(strategy, 'x', 1, [])[0]}" + (f", candidate depth {depth}, RRF k {RRF_K}" if depth else "") + ")")
     for q in queries:
         body, ms = search(client, strategy, q["query"], TOP_K, document_ids)
-        corpus = body["corpus"]
-        check_isolation(strategy, q["id"], corpus, docs)
+        if depth is not None:
+            check_isolation(strategy, q["id"], body, docs)
+            corpus = {"semantic": body["strategies"]["semantic"]["corpus"], "keyword": body["strategies"]["keyword"]["corpus"]}
+            candidates.append({"semantic": body["strategies"]["semantic"]["candidates"], "keyword": body["strategies"]["keyword"]["candidates"],
+                               "fused": body["fusion"]["fused_candidates"], "both": body["fusion"]["both_strategies"],
+                               "server_ms": {"semantic": body["strategies"]["semantic"]["latency_ms"], "keyword": body["strategies"]["keyword"]["latency_ms"]}})
+        else:
+            corpus = body["corpus"]
+            check_isolation(strategy, q["id"], corpus, docs)
         labels = [Label(r["document"], r["section"]) for r in q["relevant"]]
         hits = [Hit.from_api(h) for h in body["results"]]
         ev = QueryEvaluation.build(q["id"], q["type"], labels, hits)
@@ -262,11 +315,13 @@ def run_strategy(client: httpx.Client, strategy: str, queries: list[dict], docs:
             "id": q["id"], "type": q["type"], "query": q["query"], "notes": q.get("notes"),
             "labels": [{"document": l.document, "section": l.section} for l in labels],
             "latency_ms": ms, "query_token_count": body.get("query_token_count"), "corpus": corpus,
+            **({"candidates": candidates[-1]} if depth is not None else {}),
             "hits": [
                 {
                     "rank": h.rank, "score": h.score, "chunk_id": h.chunk_id, "document": h.document,
                     "chunk_index": h.chunk_index, "headings": list(h.headings),
                     "matched_sections": [{"document": l.document, "section": l.section} for l in sorted(m, key=lambda x: (x.document, x.section))],
+                    **({"contributions": next((r["contributions"] for r in body["results"] if r["chunk_id"] == h.chunk_id), None)} if depth is not None else {}),
                 }
                 for h, m in zip(ev.hits, ev.matched)
             ],
@@ -276,15 +331,24 @@ def run_strategy(client: httpx.Client, strategy: str, queries: list[dict], docs:
         print(f"  {q['id']} {q['type']:<14} {ms:6.0f} ms  {top1}  " + (f"first relevant rank {first}" if ev.has_labels else "out-of-corpus"))
 
     top5_latencies = [search(client, strategy, q["query"], 5, document_ids)[1] for q in queries]
-    return {
+    block = {
         "metrics": aggregate(evaluations),
         "out_of_corpus": score_summary([e for e in evaluations if not e.has_labels]),
         "threshold_analysis": threshold_analysis(evaluations, threshold_grid(**THRESHOLDS)) if strategy == "semantic" else None,
         "latency": {"top_k_request": latency_stats(top_k_latencies), "top_5_reference": latency_stats(top5_latencies)},
         "failures": failures(evaluations),
-        "limitations": LIMITATIONS if strategy == "semantic" else KEYWORD_LIMITATIONS,
+        "limitations": LIMITATIONS if strategy == "semantic" else (HYBRID_LIMITATIONS if depth is not None else KEYWORD_LIMITATIONS),
         "queries": raw_queries,
     }
+    if depth is not None:
+        n = len(candidates)
+        block["fusion"] = {
+            "method": "rrf", "rrf_k": RRF_K, "candidate_depth": depth, "allow_degraded": False, "model_fingerprint_filter": True,
+            "mean_candidates": {k: sum(c[k] for c in candidates) / n for k in ("semantic", "keyword", "fused", "both")},
+            "min_candidates": {k: min(c[k] for c in candidates) for k in ("semantic", "keyword", "fused")},
+            "mean_server_ms": {k: sum(c["server_ms"][k] for c in candidates) / n for k in ("semantic", "keyword")},
+        }
+    return block
 
 
 def print_summary(strategy: str, block: dict) -> None:
@@ -302,7 +366,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     parser.add_argument("--label", default=None, help="output folder name (default: UTC timestamp)")
     parser.add_argument("--out", default=str(OUT_DIR))
-    parser.add_argument("--strategies", default="semantic", help="comma-separated subset of semantic,keyword; semantic is always included")
+    parser.add_argument("--strategies", default="semantic", help="comma-separated subset of semantic,keyword,hybrid; semantic is always included")
+    parser.add_argument("--hybrid-depths", default=str(config.HYBRID_DEFAULT_CANDIDATE_DEPTH), help="comma-separated candidate depths for the hybrid strategy, one block (hybrid_d<N>) each")
     parser.add_argument("--elasticsearch-url", default=None, help=f"for the keyword index check (default: ${config.ELASTICSEARCH_URL_ENV} / .env)")
     args = parser.parse_args(argv)
     strategies = [s.strip() for s in args.strategies.split(",") if s.strip()]
@@ -312,6 +377,11 @@ def main(argv: list[str] | None = None) -> int:
     if "semantic" not in strategies:
         strategies.insert(0, "semantic")  # the top-level layout of every report is the semantic run
     strategies = [s for s in STRATEGIES if s in strategies]
+    if "hybrid" in strategies:
+        depths = sorted({int(d) for d in args.hybrid_depths.split(",") if d.strip()})
+        if not depths or any(d < 1 or d > config.HYBRID_MAX_CANDIDATE_DEPTH for d in depths):
+            fail(f"--hybrid-depths must be within 1..{config.HYBRID_MAX_CANDIDATE_DEPTH}")
+        strategies = [s for s in strategies if s != "hybrid"] + [f"hybrid_d{d}" for d in depths]
 
     timestamp = datetime.now(timezone.utc).replace(microsecond=0)
     label = args.label or timestamp.strftime("%Y%m%dT%H%M%SZ")
@@ -336,7 +406,7 @@ def main(argv: list[str] | None = None) -> int:
               f"({sum(1 for d in docs if d['created'])} newly ingested), chunker version {config.CHUNKER_VERSION} verified")
 
         elasticsearch = None
-        if "keyword" in strategies:
+        if len(strategies) > 1:  # keyword and every hybrid block rank through the same index
             elasticsearch = verify_keyword_index(client, docs, document_ids, args.elasticsearch_url)
             iso = elasticsearch["isolation"]
             print(f"keyword index {elasticsearch['index']} on Elasticsearch {elasticsearch['version']}: {iso['index_chunk_ids']} indexed chunk ids "
@@ -377,6 +447,9 @@ def main(argv: list[str] | None = None) -> int:
         (out_dir / f"strategies-semantic-vs-{s}.json").write_text(json.dumps(cmp, indent=2), encoding="utf-8")
         (out_dir / f"strategies-semantic-vs-{s}.md").write_text(render_comparison(cmp), encoding="utf-8")
         written += [out_dir / f"report-{s}.md", out_dir / f"strategies-semantic-vs-{s}.md"]
+    if len(strategies) > 1:
+        (out_dir / "strategies-sweep.md").write_text(render_strategy_sweep(results, FOCUS_QUERIES), encoding="utf-8")
+        written.append(out_dir / "strategies-sweep.md")
 
     print()
     for s in strategies:

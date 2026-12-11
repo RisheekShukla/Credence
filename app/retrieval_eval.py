@@ -41,8 +41,27 @@ from typing import Any
 
 K_VALUES: tuple[int, ...] = (1, 3, 5, 10, 20, 50)
 TOP_K = 50
-STRATEGIES: tuple[str, ...] = ("semantic", "keyword")
-"""semantic = POST /retrieval/search (pgvector cosine); keyword = POST /retrieval/keyword (Elasticsearch BM25)."""
+STRATEGIES: tuple[str, ...] = ("semantic", "keyword", "hybrid")
+"""semantic = POST /retrieval/search (pgvector cosine); keyword = POST /retrieval/keyword
+(Elasticsearch BM25); hybrid = POST /retrieval/hybrid (Reciprocal Rank Fusion of both).
+A hybrid run is recorded per candidate depth under the block key `hybrid_d<N>`
+(the depth is never implicit), so `strategy_keys()` lists the blocks of a run."""
+_HYBRID_BLOCK = re.compile(r"^hybrid_d(\d+)$")
+
+
+def is_strategy_key(name: str) -> bool:
+    return name in STRATEGIES or _HYBRID_BLOCK.match(name) is not None
+
+
+def hybrid_depth(name: str) -> int | None:
+    m = _HYBRID_BLOCK.match(name)
+    return int(m.group(1)) if m else None
+
+
+def strategy_keys(results: dict[str, Any]) -> list[str]:
+    """The strategy blocks of a run, semantic first (older reports: semantic only)."""
+    listed = results.get("run", {}).get("strategies") or ["semantic"]
+    return [s for s in listed if s == "semantic" or s in results]
 STRATEGY_BLOCK_KEYS: tuple[str, ...] = ("metrics", "out_of_corpus", "threshold_analysis", "latency", "failures", "queries", "limitations")
 """The per-strategy part of a results.json. The semantic run keeps these at the
 top level (the shape of every earlier report); other strategies nest the same
@@ -352,12 +371,13 @@ def strategy_results(results: dict[str, Any], strategy: str) -> dict[str, Any]:
     """A self-contained results document for one strategy of a run. The
     semantic strategy IS the top level (older reports have no strategy key at
     all); another strategy's block replaces the per-strategy keys."""
+    blocks = set(strategy_keys(results)) | set(STRATEGIES)
     if strategy == "semantic":
-        return {**{k: v for k, v in results.items() if k not in STRATEGIES}, "run": {**results["run"], "strategy": "semantic"}}
+        return {**{k: v for k, v in results.items() if k not in blocks}, "run": {**results["run"], "strategy": "semantic"}}
     block = results.get(strategy)
     if block is None:
         raise ValueError(f"run {results['run']['label']!r} has no {strategy!r} results (strategies: {results['run'].get('strategies', ['semantic'])})")
-    base = {k: v for k, v in results.items() if k not in STRATEGY_BLOCK_KEYS and k not in STRATEGIES}
+    base = {k: v for k, v in results.items() if k not in STRATEGY_BLOCK_KEYS and k not in blocks}
     return {**base, **block, "run": {**results["run"], "strategy": strategy}}
 
 
@@ -384,7 +404,12 @@ def render_markdown(results: dict[str, Any]) -> str:
     if strategy == "semantic":
         add(f"- Isolation: every search filtered to the {len(prov['corpus'])} corpus document ids; compatible_documents asserted = {len(prov['corpus'])}, incompatible = 0.")
     es = prov.get("elasticsearch")
-    if es is not None and strategy == "keyword":
+    fusion = results.get("fusion")
+    if fusion is not None:
+        add(f"- Fusion: Reciprocal Rank Fusion, k = {fusion['rrf_k']}, candidate depth {fusion['candidate_depth']} per strategy (requested; actual candidates per query are recorded: "
+            f"mean semantic {_f(fusion['mean_candidates']['semantic'], 1)}, mean keyword {_f(fusion['mean_candidates']['keyword'], 1)}, mean fused {_f(fusion['mean_candidates']['fused'], 1)}). "
+            f"Keyword candidates filtered by the loaded model's fingerprint; every response asserted degraded = false.")
+    if es is not None and strategy != "semantic":
         iso = es["isolation"]
         add(f"- Elasticsearch `{es['version']}` (Lucene `{es['lucene_version']}`), index `{es['index']}`, analyzer `{es['analyzer']}`, query fields `{es['query_fields']}`, settings `{es['settings']}`, mapping fingerprint `{es['mapping_fingerprint']}` (stored in the index: `{es['stored_mapping_fingerprint']}`).")
         add(f"- Isolation: the index holds exactly the corpus chunks: {iso['index_chunk_ids']} indexed ids = {iso['postgres_chunk_ids']} PostgreSQL ids of the {len(prov['corpus'])} corpus documents (exact set match: {iso['exact_match']}, extra {iso['extra_in_index']}, missing {iso['missing_from_index']}); every search filtered to those document ids with stored = indexed = index total asserted.")
@@ -423,7 +448,10 @@ def render_markdown(results: dict[str, Any]) -> str:
     add("## Threshold analysis (diagnostic, not a production rule)")
     add("")
     if th is None:
-        add("Not computed for this strategy: BM25 scores are unbounded and depend on the corpus statistics, so a fixed 0–1 grid has no meaning. The out-of-corpus score table above is the only score-distribution view.")
+        if fusion is not None:
+            add("Not computed for this strategy: fused RRF scores are sums of 1/(k + rank) terms, not similarities; a fixed 0–1 grid has no meaning. The out-of-corpus score table above is the only score-distribution view.")
+        else:
+            add("Not computed for this strategy: BM25 scores are unbounded and depend on the corpus statistics, so a fixed 0–1 grid has no meaning. The out-of-corpus score table above is the only score-distribution view.")
         add("")
     else:
         add(th["note"] + f" In-corpus queries: {th['in_corpus_queries']} (without any relevant hit in the top {cfg['top_k']}: {th['in_corpus_without_any_relevant_hit']}); out-of-corpus: {th['out_of_corpus_queries']}. A hit is accepted when score ≥ t.")
@@ -563,8 +591,9 @@ def compare_results(before: dict[str, Any], after: dict[str, Any], k_detail: int
             "git_commit": r["provenance"]["git_commit"],
             "uncommitted_files": r["provenance"]["uncommitted_files"], "chunking": r["provenance"]["chunking"],
             "total_chunks": sum(d["chunk_count"] for d in r["provenance"]["corpus"]),
-            "elasticsearch": None if es is None or run_strategy(r) != "keyword" else {
+            "elasticsearch": None if es is None or run_strategy(r) == "semantic" else {
                 "version": es["version"], "index": es["index"], "analyzer": es["analyzer"], "mapping_fingerprint": es["mapping_fingerprint"]},
+            "fusion": None if r.get("fusion") is None else {"rrf_k": r["fusion"]["rrf_k"], "candidate_depth": r["fusion"]["candidate_depth"]},
         }
 
     metrics: dict[str, Any] = {}
@@ -646,7 +675,7 @@ def render_comparison(cmp: dict[str, Any]) -> str:
     else:
         add(f"# Retrieval strategy comparison — {b['strategy']} → {a['strategy']} ({b['label']} → {a['label']})")
         add("")
-        add(f"Same corpus bytes, queries file, model fingerprint and evaluation configuration (verified before comparing). The retrieval strategy differs: `{b['strategy']}` (before) vs `{a['strategy']}` (after). Ranks and label-based metrics are comparable; the top-1 scores are not (cosine similarity vs BM25).")
+        add(f"Same corpus bytes, queries file, model fingerprint and evaluation configuration (verified before comparing). The retrieval strategy differs: `{b['strategy']}` (before) vs `{a['strategy']}` (after). Ranks and label-based metrics are comparable; the top-1 scores are not (different score kinds, e.g. cosine similarity vs BM25 vs fused RRF).")
     add("")
     add("| | before | after |")
     add("|---|---|---|")
@@ -655,6 +684,9 @@ def render_comparison(cmp: dict[str, Any]) -> str:
     add(f"| commit | `{b['git_commit'][:12]}`{' + uncommitted' if b['uncommitted_files'] else ''} | `{a['git_commit'][:12]}`{' + uncommitted' if a['uncommitted_files'] else ''} |")
     add(f"| chunking | `{b['chunking']}` | `{a['chunking']}` |")
     add(f"| total chunks | {b['total_chunks']} | {a['total_chunks']} |")
+    if b.get("fusion") or a.get("fusion"):
+        fmt = lambda f: "—" if not f else f"RRF k={f['rrf_k']}, depth {f['candidate_depth']}"  # noqa: E731
+        add(f"| fusion | {fmt(b.get('fusion'))} | {fmt(a.get('fusion'))} |")
     for side, s in (("before", b), ("after", a)):
         if s["elasticsearch"]:
             e = s["elasticsearch"]
@@ -722,3 +754,58 @@ def render_comparison(cmp: dict[str, Any]) -> str:
     add(f"- persisting: {', '.join(f['both']) or 'none'}")
     add("")
     return "\n".join(lines)
+
+
+# --- strategy / depth sweep table -------------------------------------------------------------------
+
+
+def render_strategy_sweep(results: dict[str, Any], focus_ids: Sequence[str] = ()) -> str:
+    """One table across every strategy block of a run (semantic, keyword, each
+    hybrid depth): quality at comparable cutoffs, latency, actual candidate
+    counts; then the first relevant rank of every in-corpus query per block,
+    with the focus queries (e.g. q25, q27, q28 and the paraphrases) marked."""
+    keys = strategy_keys(results)
+    blocks = {k: strategy_results(results, k) for k in keys}
+    lines: list[str] = []
+    add = lines.append
+    add(f"# Strategy and candidate-depth sweep — {results['run']['label']}")
+    add("")
+    add("Same corpus, queries, model and isolation for every column (one run, one snapshot). Hybrid columns differ only in the "
+        "candidate depth requested from EACH strategy; top_k was 50 for every request, so a hybrid list holds at most "
+        "(semantic candidates + keyword candidates) distinct chunks and metrics at K beyond that length see a shorter list, never a deeper fetch.")
+    add("")
+    add("| strategy | fusion | mean candidates (sem / kw / fused) | Hit@1 | Recall@5 | Precision@5 | Recall@10 | MRR@10 | median ms | p95 ms | failures |")
+    add("|---|---|---|---|---|---|---|---|---|---|---|")
+    for k in keys:
+        r = blocks[k]
+        agg = r["metrics"]["all_in_corpus"]["at_k"]
+        lat = r["latency"]["top_k_request"]
+        fusion = r.get("fusion")
+        fdesc = "—" if not fusion else f"RRF k={fusion['rrf_k']}, depth {fusion['candidate_depth']}"
+        cand = "—" if not fusion else f"{_f(fusion['mean_candidates']['semantic'], 1)} / {_f(fusion['mean_candidates']['keyword'], 1)} / {_f(fusion['mean_candidates']['fused'], 1)}"
+        cell = lambda kk, m: _f(agg[kk][m]) if kk in agg else "—"  # noqa: E731  (a run may use other K values)
+        add(f"| {k} | {fdesc} | {cand} | {cell('1', 'hit_rate')} | {cell('5', 'section_recall')} | {cell('5', 'chunk_precision')} | "
+            f"{cell('10', 'section_recall')} | {cell('10', 'mrr')} | {_f(lat['median_ms'], 1)} | {_f(lat['p95_ms'], 1)} | {len(r['failures'])} |")
+    add("")
+    add("## First relevant rank per in-corpus query")
+    add("")
+    add("`—` = no relevant chunk in the returned list. Focus queries are marked with `*`.")
+    add("")
+    add("| query | type | " + " | ".join(keys) + " |")
+    add("|---|---|" + "|".join("---" for _ in keys) + "|")
+    evals = {k: {e.query_id: e for e in evaluations_from_results(blocks[k])} for k in keys}
+    first = blocks["semantic"]
+    for q in first["queries"]:
+        if not q["labels"]:
+            continue
+        qid = q["id"]
+        mark = "*" if qid in focus_ids else ""
+        cells = []
+        for k in keys:
+            e = evals[k].get(qid)
+            rank = e.first_relevant_rank() if e is not None else None
+            recall = e.metrics_at(5)["section_recall"] if e is not None else None
+            cells.append(("—" if rank is None else str(rank)) + (f" (R@5 {recall:.2f})" if recall is not None and len(q["labels"]) > 1 else ""))
+        add(f"| {qid}{mark} | {q['type']} | " + " | ".join(cells) + " |")
+    add("")
+    return "\n".join(lines) + "\n"

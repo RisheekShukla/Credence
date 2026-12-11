@@ -105,17 +105,26 @@ async def _handle_database_error(_: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(status_code=status, content=error_payload(code, "Internal database error."))
 
 
-async def _handle_keyword_search_error(_: Request, exc: Exception) -> JSONResponse:
-    # 503: not configured / unreachable / index missing (retry after fixing the
-    # deployment); 500: any other Elasticsearch failure, detail stays server-side.
+def public_keyword_error(exc: Exception) -> tuple[int, str, str]:
+    """(status, code, client-safe message) for a KeywordSearchError. 503: not
+    configured / unreachable / index missing (retry after fixing the
+    deployment); 500: any other Elasticsearch failure, detail stays server-side.
+    Shared by the error handler and the hybrid endpoint's degraded block."""
     status = getattr(exc, "status_code", 500)
     code = getattr(exc, "code", "keyword_search_error")
+    if status != 503:
+        return status, code, "Internal keyword search error."
+    message = "Keyword search unavailable." if code == "keyword_search_unavailable" else "Keyword index missing; start the outbox worker and run backfill."
+    if "not configured" in getattr(exc, "message", ""):
+        message = "Keyword search is not configured (ELASTICSEARCH_URL unset)."
+    return status, code, message
+
+
+async def _handle_keyword_search_error(_: Request, exc: Exception) -> JSONResponse:
+    status, code, message = public_keyword_error(exc)
     if status == 503:
-        message = "Keyword search unavailable." if code == "keyword_search_unavailable" else "Keyword index missing; start the outbox worker and run backfill."
-        if "not configured" in getattr(exc, "message", ""):
-            message = "Keyword search is not configured (ELASTICSEARCH_URL unset)."
         return JSONResponse(status_code=503, content=error_payload(code, message), headers={"Retry-After": "1"})
-    return JSONResponse(status_code=status, content=error_payload(code, "Internal keyword search error."))
+    return JSONResponse(status_code=status, content=error_payload(code, message))
 
 
 def register_exception_handlers(app: FastAPI) -> None:
