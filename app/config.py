@@ -230,3 +230,61 @@ RRF_MAX_K: Final[int] = 1000
 1 / (k + rank). Small k makes top ranks dominate; large k flattens the
 contribution curve so agreement between strategies matters more. 60 is the
 value from the original RRF paper (Cormack, Clarke, Buettcher 2009)."""
+
+# --- Reranking (Phase 11: cross-encoder second stage over a candidate pool) --------------------
+RERANKER_MODEL_NAME: Final[str] = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+RERANKER_MODEL_REVISION: Final[str] = "233902d25c440f23af6f7d6e94d2946bac0bee0a"
+"""Pinned Hugging Face commit of the cross-encoder (BERT, 6 layers, 384 hidden,
+22.7 M parameters, trained on MS MARCO passage ranking). Chosen as the smallest
+widely used English reranker that runs on this CPU; heavier rerankers are a
+later, separately measured experiment."""
+
+RERANKER_MODEL_FINGERPRINT: Final[str] = (
+    "f9a2ce733f1d451644ab5637e897e274b0a2251d02360605d3b796e996aa8e3f"
+)
+"""SHA-256 over the (path, size, sha256) manifest of RERANKER_MODEL_FILES at the
+pinned revision (same scheme as EMBEDDING_MODEL_FINGERPRINT)."""
+
+RERANKER_MODEL_FILES: Final[tuple[str, ...]] = (
+    "config.json",
+    "model.safetensors",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "special_tokens_map.json",
+    "vocab.txt",
+)
+"""Only these are downloaded and fingerprinted (the repo also ships
+pytorch_model.bin, flax, ONNX and OpenVINO exports we don't use)."""
+
+RERANKER_MODEL_PATH_ENV: Final[str] = "RERANKER_MODEL_PATH"
+"""Optional: load the reranker from this local directory instead of the cache."""
+
+RERANKER_ENABLED_ENV: Final[str] = "RERANKER_ENABLED"
+"""Set to false/0/off to start without the reranker (POST /retrieval/rerank then
+answers 503 reranker_unavailable). Default: enabled, loaded at startup, fail-fast."""
+
+RERANKER_MAX_TOKENS: Final[int] = 512
+"""Hard limit per (query, passage) pair, the three special tokens included
+([CLS] query [SEP] passage [SEP]). The query is never truncated; the passage
+is truncated to what remains, and every truncated pair is counted."""
+
+RERANKER_OUTPUT: Final[str] = "raw_logit"
+"""The score the API returns is the classification head's raw logit (one
+unbounded real number per pair). sigmoid(logit) is reported alongside as
+`sigmoid_score` for readability only: it is NOT a calibrated probability of
+relevance. sentence-transformers' CrossEncoder applies a sigmoid by default
+for single-label models; this service calls the transformers model directly
+and verifies at load time that the head is a plain linear layer."""
+
+RERANKER_BATCH_SIZE: Final[int] = 16
+"""Pairs per forward pass inside the inference gate (measured on this machine:
+16 was marginally fastest for 20-100 pairs at ~400 tokens; the difference to
+8 or 32 is small). Bounds peak memory per request."""
+
+RERANK_DEFAULT_CANDIDATE_DEPTH: Final[int] = 10
+RERANK_MAX_CANDIDATE_DEPTH: Final[int] = 50
+"""Candidates taken from each first-stage strategy before reranking. The pool is
+the semantic top-N (candidates=semantic) or the union of the semantic and the
+keyword top-N (candidates=hybrid, at most 2N pairs). Measured cost on this CPU:
+roughly 80-90 ms per 400-token pair, so depth 50 on a hybrid pool (<= 100 pairs)
+is several seconds. top_k slices the reranked pool and never fetches deeper."""

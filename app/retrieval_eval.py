@@ -41,21 +41,50 @@ from typing import Any
 
 K_VALUES: tuple[int, ...] = (1, 3, 5, 10, 20, 50)
 TOP_K = 50
-STRATEGIES: tuple[str, ...] = ("semantic", "keyword", "hybrid")
+STRATEGIES: tuple[str, ...] = ("semantic", "keyword", "hybrid", "rerank")
 """semantic = POST /retrieval/search (pgvector cosine); keyword = POST /retrieval/keyword
-(Elasticsearch BM25); hybrid = POST /retrieval/hybrid (Reciprocal Rank Fusion of both).
-A hybrid run is recorded per candidate depth under the block key `hybrid_d<N>`
-(the depth is never implicit), so `strategy_keys()` lists the blocks of a run."""
+(Elasticsearch BM25); hybrid = POST /retrieval/hybrid (Reciprocal Rank Fusion of both);
+rerank = POST /retrieval/rerank (cross-encoder over a semantic or hybrid pool).
+A hybrid run is recorded per candidate depth under the block key `hybrid_d<N>`, a
+rerank run per pool and depth under `rerank_sem_d<N>` / `rerank_hyb_d<N>` (the
+depth is never implicit), so `strategy_keys()` lists the blocks of a run."""
 _HYBRID_BLOCK = re.compile(r"^hybrid_d(\d+)$")
+_RERANK_BLOCK = re.compile(r"^rerank_(sem|hyb)_d(\d+)$")
+RERANK_POOLS = {"sem": "semantic", "hyb": "hybrid"}
 
 
 def is_strategy_key(name: str) -> bool:
-    return name in STRATEGIES or _HYBRID_BLOCK.match(name) is not None
+    return name in STRATEGIES or _HYBRID_BLOCK.match(name) is not None or _RERANK_BLOCK.match(name) is not None
 
 
 def hybrid_depth(name: str) -> int | None:
     m = _HYBRID_BLOCK.match(name)
     return int(m.group(1)) if m else None
+
+
+def rerank_spec(name: str) -> tuple[str, int] | None:
+    """('semantic' | 'hybrid', depth) for a rerank block key, else None."""
+    m = _RERANK_BLOCK.match(name)
+    return (RERANK_POOLS[m.group(1)], int(m.group(2))) if m else None
+
+
+def rerank_key(pool: str, depth: int) -> str:
+    return f"rerank_{ {v: k for k, v in RERANK_POOLS.items()}[pool] }_d{depth}"
+
+
+def pool_summary(pool: QueryEvaluation) -> dict[str, Any]:
+    """What the candidate pool itself contained, BEFORE reranking: `pool` is a
+    QueryEvaluation whose hits are the pool entries ranked by pool_rank. Section
+    recall over the whole pool is the ceiling any reranker can reach."""
+    n = len(pool.hits)
+    recall = pool.metrics_at(n)["section_recall"] if n else 0.0
+    return {
+        "pool_size": n,
+        "section_recall": recall,
+        "first_relevant_pool_rank": pool.first_relevant_rank(),
+        "relevant_chunks_in_pool": len(pool.relevant_ranks()),
+        "sections_in_pool": [{"document": l.document, "section": l.section, "pool_rank": pool.section_rank(l)} for l in pool.labels],
+    }
 
 
 def strategy_keys(results: dict[str, Any]) -> list[str]:
@@ -405,11 +434,21 @@ def render_markdown(results: dict[str, Any]) -> str:
         add(f"- Isolation: every search filtered to the {len(prov['corpus'])} corpus document ids; compatible_documents asserted = {len(prov['corpus'])}, incompatible = 0.")
     es = prov.get("elasticsearch")
     fusion = results.get("fusion")
+    rerank = results.get("rerank")
     if fusion is not None:
         add(f"- Fusion: Reciprocal Rank Fusion, k = {fusion['rrf_k']}, candidate depth {fusion['candidate_depth']} per strategy (requested; actual candidates per query are recorded: "
             f"mean semantic {_f(fusion['mean_candidates']['semantic'], 1)}, mean keyword {_f(fusion['mean_candidates']['keyword'], 1)}, mean fused {_f(fusion['mean_candidates']['fused'], 1)}). "
             f"Keyword candidates filtered by the loaded model's fingerprint; every response asserted degraded = false.")
-    if es is not None and strategy != "semantic":
+    if rerank is not None:
+        rm = rerank["model"]
+        add(f"- Reranking: cross-encoder `{rm['name']}` revision `{rm['revision']}` fingerprint `{rm['fingerprint']}`, output `{rm['output']}` (raw logits, never a probability), "
+            f"max {rm['max_tokens']} tokens per pair, batch size {rerank['batch_size']}. Candidates: the {rerank['candidates']} pool at depth {rerank['candidate_depth']} "
+            f"(mean pool size {_f(rerank['mean_pool_size'], 1)}, min {rerank['min_pool_size']}, max {rerank['max_pool_size']}; "
+            f"mean section recall of the pool before reranking {_f(rerank['mean_pool_section_recall'])}, queries with every labelled section in the pool "
+            f"{rerank['queries_with_full_pool_recall']}/{rerank['in_corpus_queries']}). Pairs scored {rerank['pairs_scored_total']}, truncated pairs {rerank['truncated_pairs_total']}; "
+            f"mean inference {_f(rerank['mean_inference_ms'], 1)} ms (p95 {_f(rerank['p95_inference_ms'], 1)} ms), mean wait for the inference slot {_f(rerank['mean_queue_wait_ms'], 1)} ms. "
+            f"Every response asserted degraded = false and pairs scored = pool size.")
+    if es is not None and strategy != "semantic" and (rerank is None or rerank["candidates"] == "hybrid"):
         iso = es["isolation"]
         add(f"- Elasticsearch `{es['version']}` (Lucene `{es['lucene_version']}`), index `{es['index']}`, analyzer `{es['analyzer']}`, query fields `{es['query_fields']}`, settings `{es['settings']}`, mapping fingerprint `{es['mapping_fingerprint']}` (stored in the index: `{es['stored_mapping_fingerprint']}`).")
         add(f"- Isolation: the index holds exactly the corpus chunks: {iso['index_chunk_ids']} indexed ids = {iso['postgres_chunk_ids']} PostgreSQL ids of the {len(prov['corpus'])} corpus documents (exact set match: {iso['exact_match']}, extra {iso['extra_in_index']}, missing {iso['missing_from_index']}); every search filtered to those document ids with stored = indexed = index total asserted.")
@@ -448,7 +487,9 @@ def render_markdown(results: dict[str, Any]) -> str:
     add("## Threshold analysis (diagnostic, not a production rule)")
     add("")
     if th is None:
-        if fusion is not None:
+        if rerank is not None:
+            add("Not computed for this strategy: the scores are the cross-encoder's raw logits (unbounded, query-dependent, not probabilities); a fixed 0–1 grid has no meaning. The out-of-corpus score table above is the only score-distribution view.")
+        elif fusion is not None:
             add("Not computed for this strategy: fused RRF scores are sums of 1/(k + rank) terms, not similarities; a fixed 0–1 grid has no meaning. The out-of-corpus score table above is the only score-distribution view.")
         else:
             add("Not computed for this strategy: BM25 scores are unbounded and depend on the corpus statistics, so a fixed 0–1 grid has no meaning. The out-of-corpus score table above is the only score-distribution view.")
@@ -594,6 +635,10 @@ def compare_results(before: dict[str, Any], after: dict[str, Any], k_detail: int
             "elasticsearch": None if es is None or run_strategy(r) == "semantic" else {
                 "version": es["version"], "index": es["index"], "analyzer": es["analyzer"], "mapping_fingerprint": es["mapping_fingerprint"]},
             "fusion": None if r.get("fusion") is None else {"rrf_k": r["fusion"]["rrf_k"], "candidate_depth": r["fusion"]["candidate_depth"]},
+            "rerank": None if r.get("rerank") is None else {
+                "candidates": r["rerank"]["candidates"], "candidate_depth": r["rerank"]["candidate_depth"],
+                "model": r["rerank"]["model"]["name"], "fingerprint": r["rerank"]["model"]["fingerprint"], "output": r["rerank"]["model"]["output"],
+                "mean_pool_section_recall": r["rerank"]["mean_pool_section_recall"], "mean_inference_ms": r["rerank"]["mean_inference_ms"]},
         }
 
     metrics: dict[str, Any] = {}
@@ -687,6 +732,9 @@ def render_comparison(cmp: dict[str, Any]) -> str:
     if b.get("fusion") or a.get("fusion"):
         fmt = lambda f: "—" if not f else f"RRF k={f['rrf_k']}, depth {f['candidate_depth']}"  # noqa: E731
         add(f"| fusion | {fmt(b.get('fusion'))} | {fmt(a.get('fusion'))} |")
+    if b.get("rerank") or a.get("rerank"):
+        fmt = lambda r: "—" if not r else f"`{r['model']}` ({r['output']}) over the {r['candidates']} pool, depth {r['candidate_depth']}; pool recall {_f(r['mean_pool_section_recall'])}, mean inference {_f(r['mean_inference_ms'], 1)} ms"  # noqa: E731
+        add(f"| rerank | {fmt(b.get('rerank'))} | {fmt(a.get('rerank'))} |")
     for side, s in (("before", b), ("after", a)):
         if s["elasticsearch"]:
             e = s["elasticsearch"]
@@ -772,20 +820,31 @@ def render_strategy_sweep(results: dict[str, Any], focus_ids: Sequence[str] = ()
     add("")
     add("Same corpus, queries, model and isolation for every column (one run, one snapshot). Hybrid columns differ only in the "
         "candidate depth requested from EACH strategy; top_k was 50 for every request, so a hybrid list holds at most "
-        "(semantic candidates + keyword candidates) distinct chunks and metrics at K beyond that length see a shorter list, never a deeper fetch.")
+        "(semantic candidates + keyword candidates) distinct chunks and metrics at K beyond that length see a shorter list, never a deeper fetch. "
+        "Rerank columns score the whole candidate pool (semantic top-N, or the union of semantic and keyword top-N) with the cross-encoder; "
+        "`pool recall` is the mean section recall of that pool BEFORE reranking (the ceiling), `rerank ms` the mean cross-encoder inference time per query.")
     add("")
-    add("| strategy | fusion | mean candidates (sem / kw / fused) | Hit@1 | Recall@5 | Precision@5 | Recall@10 | MRR@10 | median ms | p95 ms | failures |")
-    add("|---|---|---|---|---|---|---|---|---|---|---|")
+    add("| strategy | config | mean candidates (sem / kw / pool) | pool recall | Hit@1 | Recall@5 | Precision@5 | Recall@10 | MRR@10 | median ms | p95 ms | rerank ms | failures |")
+    add("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for k in keys:
         r = blocks[k]
         agg = r["metrics"]["all_in_corpus"]["at_k"]
         lat = r["latency"]["top_k_request"]
-        fusion = r.get("fusion")
-        fdesc = "—" if not fusion else f"RRF k={fusion['rrf_k']}, depth {fusion['candidate_depth']}"
-        cand = "—" if not fusion else f"{_f(fusion['mean_candidates']['semantic'], 1)} / {_f(fusion['mean_candidates']['keyword'], 1)} / {_f(fusion['mean_candidates']['fused'], 1)}"
+        fusion, rerank = r.get("fusion"), r.get("rerank")
+        if rerank is not None:
+            desc = f"cross-encoder over the {rerank['candidates']} pool, depth {rerank['candidate_depth']}"
+            mc = rerank["mean_candidates"]
+            cand = f"{_f(mc['semantic'], 1)} / {('—' if mc.get('keyword') is None else _f(mc['keyword'], 1))} / {_f(rerank['mean_pool_size'], 1)}"
+            recall, rr_ms = _f(rerank["mean_pool_section_recall"]), _f(rerank["mean_inference_ms"], 1)
+        elif fusion is not None:
+            desc = f"RRF k={fusion['rrf_k']}, depth {fusion['candidate_depth']}"
+            cand = f"{_f(fusion['mean_candidates']['semantic'], 1)} / {_f(fusion['mean_candidates']['keyword'], 1)} / {_f(fusion['mean_candidates']['fused'], 1)}"
+            recall, rr_ms = "—", "—"
+        else:
+            desc, cand, recall, rr_ms = "—", "—", "—", "—"
         cell = lambda kk, m: _f(agg[kk][m]) if kk in agg else "—"  # noqa: E731  (a run may use other K values)
-        add(f"| {k} | {fdesc} | {cand} | {cell('1', 'hit_rate')} | {cell('5', 'section_recall')} | {cell('5', 'chunk_precision')} | "
-            f"{cell('10', 'section_recall')} | {cell('10', 'mrr')} | {_f(lat['median_ms'], 1)} | {_f(lat['p95_ms'], 1)} | {len(r['failures'])} |")
+        add(f"| {k} | {desc} | {cand} | {recall} | {cell('1', 'hit_rate')} | {cell('5', 'section_recall')} | {cell('5', 'chunk_precision')} | "
+            f"{cell('10', 'section_recall')} | {cell('10', 'mrr')} | {_f(lat['median_ms'], 1)} | {_f(lat['p95_ms'], 1)} | {rr_ms} | {len(r['failures'])} |")
     add("")
     add("## First relevant rank per in-corpus query")
     add("")
@@ -808,4 +867,31 @@ def render_strategy_sweep(results: dict[str, Any], focus_ids: Sequence[str] = ()
             cells.append(("—" if rank is None else str(rank)) + (f" (R@5 {recall:.2f})" if recall is not None and len(q["labels"]) > 1 else ""))
         add(f"| {qid}{mark} | {q['type']} | " + " | ".join(cells) + " |")
     add("")
+
+    rerank_keys = [k for k in keys if blocks[k].get("rerank") is not None]
+    if rerank_keys:
+        add("## Candidate pool per in-corpus query (rerank blocks)")
+        add("")
+        add("Per block: `pool size · section recall of the pool · first relevant pool rank → first relevant rank after reranking`. "
+            "A pool recall below 1.00 cannot be repaired by any reranker; a pool rank far from the reranked rank is what the cross-encoder changed.")
+        add("")
+        add("| query | type | " + " | ".join(rerank_keys) + " |")
+        add("|---|---|" + "|".join("---" for _ in rerank_keys) + "|")
+        for q in first["queries"]:
+            if not q["labels"]:
+                continue
+            qid = q["id"]
+            mark = "*" if qid in focus_ids else ""
+            cells = []
+            for k in rerank_keys:
+                rq = next((x for x in blocks[k]["queries"] if x["id"] == qid), None)
+                e = evals[k].get(qid)
+                if rq is None or e is None or "pool_summary" not in rq:
+                    cells.append("—")
+                    continue
+                ps = rq["pool_summary"]
+                after = e.first_relevant_rank()
+                cells.append(f"{ps['pool_size']} · {ps['section_recall']:.2f} · {ps['first_relevant_pool_rank'] if ps['first_relevant_pool_rank'] is not None else '—'} → {after if after is not None else '—'}")
+            add(f"| {qid}{mark} | {q['type']} | " + " | ".join(cells) + " |")
+        add("")
     return "\n".join(lines) + "\n"

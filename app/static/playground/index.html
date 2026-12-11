@@ -58,8 +58,14 @@
           <div class="grow"><label class="label tiny" for="depth">candidate depth <span class="muted">(per strategy, 1–100)</span></label><input id="depth" type="number" min="1" max="100" value="20"></div>
           <div class="grow"><label class="label tiny" for="rrfk">RRF k <span class="muted">(1–1000)</span></label><input id="rrfk" type="number" min="1" max="1000" value="60"></div>
         </div>
+        <label><input type="checkbox" id="strategy-rerank"> rerank · cross-encoder over a candidate pool</label>
+        <div class="row hybrid-params">
+          <div class="grow"><label class="label tiny" for="rerank-pool">candidate pool</label>
+            <select id="rerank-pool"><option value="semantic" selected>semantic top-N</option><option value="hybrid">hybrid (semantic ∪ keyword top-N, RRF order)</option></select></div>
+          <div class="grow"><label class="label tiny" for="rerank-depth">pool depth <span class="muted">(1–50)</span></label><input id="rerank-depth" type="number" min="1" max="50" value="10"></div>
+        </div>
       </div>
-      <div class="muted tiny">The threshold slider applies to cosine scores only (range [-1, 1]); BM25 and fused RRF scores are unbounded / not comparable and are shown relative to the column's best score.</div>
+      <div class="muted tiny">The threshold slider applies to cosine scores only (range [-1, 1]); BM25, fused RRF and cross-encoder logits are unbounded / not comparable and are shown relative to the column's best score. Reranking runs the cross-encoder on every pool pair (CPU, roughly 0.1 s per pair).</div>
     </section>
 
     <section>

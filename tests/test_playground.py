@@ -54,7 +54,7 @@ def test_playground_answers_404_to_non_loopback_peers() -> None:
 
 def test_playground_only_calls_existing_endpoints() -> None:
     js = (ROOT / "app/static/playground/playground.js").read_text(encoding="utf-8")
-    called = {"/embeddings/model", "/documents?limit=200", "/playground/eval-queries", "/retrieval/search", "/retrieval/keyword", "/retrieval/hybrid"}
+    called = {"/embeddings/model", "/documents?limit=200", "/playground/eval-queries", "/retrieval/search", "/retrieval/keyword", "/retrieval/hybrid", "/retrieval/rerank"}
 
     for url in called:
         assert url in js

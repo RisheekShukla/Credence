@@ -34,6 +34,21 @@ satisfy top_k. Every hybrid request asks for allow_degraded=false, so a run can
 never silently measure semantic-only results, and both strategy blocks of every
 response are checked for isolation (8 compatible documents; stored = indexed =
 index total, no stale hits). strategies-sweep.md tabulates every block.
+
+`rerank` (POST /retrieval/rerank, cross-encoder over a candidate pool) runs once
+per value of --rerank-depths (default 10) for BOTH pools: results["rerank_sem_d<N>"]
+(semantic top-N) and results["rerank_hyb_d<N>"] (union of semantic and keyword
+top-N). Every response must report pairs scored = pool size, degraded = false and
+the requested depth. The full candidate pool of every query is recorded with its
+first-stage ranks, and its section recall BEFORE reranking is computed
+independently of top_k (pool_summary): the ceiling the reranker could reach.
+Inference time, queue wait, batch size and truncated pairs come from the server.
+The reranker's identity (GET /retrieval/reranker) goes into provenance.
+
+Warm-up: before each block is measured, the first labelled query is sent
+--warmup times (default 3) at the measured top_k and discarded, so the cold
+first inference after a model load never lands in one query's latency; the
+procedure is recorded in results["run"]["warmup"], never the warm-up timings.
 """
 
 from __future__ import annotations
@@ -41,6 +56,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import subprocess
 import sys
 import time
@@ -63,21 +79,26 @@ from app.retrieval_eval import (  # noqa: E402
     QueryEvaluation,
     aggregate,
     compare_results,
+    document_stem,
     failures,
     latency_stats,
+    pool_summary,
     render_comparison,
     render_markdown,
     render_strategy_sweep,
+    rerank_key,
+    rerank_spec,
     score_summary,
     strategy_results,
     threshold_analysis,
     threshold_grid,
 )
 
-STRATEGY_PATHS = {"semantic": "/retrieval/search", "keyword": "/retrieval/keyword", "hybrid": "/retrieval/hybrid"}
+STRATEGY_PATHS = {"semantic": "/retrieval/search", "keyword": "/retrieval/keyword", "hybrid": "/retrieval/hybrid", "rerank": "/retrieval/rerank"}
 RRF_K = config.RRF_DEFAULT_K
 FOCUS_QUERIES = ("q25", "q27", "q28", "q09", "q19", "q20", "q23", "q29", "q31")
-"""Marked in the sweep table: the multi-section failures of the semantic baseline (q25, q27, q28) and the queries the keyword strategy regressed."""
+"""Marked in the sweep table: the multi-section failures of the semantic baseline (q25, q27, q28), the queries the keyword
+strategy regressed (q09, q19, q20, q23, q29, q31) and, of those, the ones hybrid RRF regressed against semantic (q09, q20, q23)."""
 
 PDF_DIR = ROOT / "data" / "synthetic" / "corpus" / "pdf"
 QUERIES_FILE = ROOT / "data" / "synthetic" / "eval" / "queries.json"
@@ -88,6 +109,8 @@ INTENDED_CHUNKING = {
     "overlap_tokens": config.DEFAULT_CHUNK_OVERLAP_TOKENS,
 }
 THRESHOLDS = {"start": 0.0, "stop": 1.0, "step": 0.01}
+WARMUP_REQUESTS = 3
+"""Unrecorded requests per strategy block before measuring (see warm_up); recorded in run.warmup."""
 
 LIMITATIONS = [
     "Relevance is matched by section heading (exact detected heading or whole line of the chunk text); it is specific to this corpus, where every section is heading-isolated and headings are unique.",
@@ -120,12 +143,33 @@ HYBRID_LIMITATIONS = [
 ]
 
 
+RERANK_LIMITATIONS = [
+    LIMITATIONS[0],
+    LIMITATIONS[1],
+    LIMITATIONS[3],
+    "Scores are the cross-encoder's raw logits: unbounded, query-dependent, not probabilities, not comparable with cosine, BM25 or RRF values; no threshold analysis.",
+    "The reranker can only reorder its candidate pool: a labelled section missing from the pool (pool recall < 1) is unreachable at any depth below the one that contains it. Pool recall is reported per query.",
+    "Pool entries are matched to labels by document and detected headings only (the pool block carries no chunk text); for this corpus every section heading is detected, so this equals the hit matcher.",
+    "Pairs longer than the reranker's 512-token limit have their chunk text truncated (the query never is); the count of truncated pairs is recorded per query and per block.",
+    "Latency is end-to-end on this machine (CPU inference for the embedding AND the cross-encoder, local Docker services) and is comparable only with runs on the same host; the server-side inference time and queue wait are recorded separately.",
+]
+
+
 def endpoint_and_body(strategy: str, query: str, top_k: int, document_ids: list[str]) -> tuple[str, dict]:
     body = {"query": query, "top_k": top_k, "document_ids": document_ids}
     depth = hybrid_depth(strategy)
     if depth is not None:
         return STRATEGY_PATHS["hybrid"], {**body, "candidate_depth": depth, "rrf_k": RRF_K, "allow_degraded": False}
+    spec = rerank_spec(strategy)
+    if spec is not None:
+        pool, depth = spec
+        return STRATEGY_PATHS["rerank"], {**body, "candidates": pool, "candidate_depth": depth, "rrf_k": RRF_K, "allow_degraded": False}
     return STRATEGY_PATHS[strategy], body
+
+
+def uses_keyword_index(strategy: str) -> bool:
+    spec = rerank_spec(strategy)
+    return strategy == "keyword" or hybrid_depth(strategy) is not None or (spec is not None and spec[0] == "hybrid")
 
 
 def sha256_file(path: Path) -> str:
@@ -279,6 +323,26 @@ def check_isolation(strategy: str, qid: str, corpus: dict, docs: list[dict]) -> 
         if corpus["fusion"]["candidate_depth"] != hybrid_depth(strategy) or corpus["fusion"]["k"] != RRF_K:
             fail(f"{qid}: server fused with {corpus['fusion']}, the run asked for depth {hybrid_depth(strategy)}, k {RRF_K}")
         return
+    spec = rerank_spec(strategy)
+    if spec is not None:  # `corpus` is the whole rerank response
+        pool, depth = spec
+        c = corpus["candidates"]
+        if corpus["degraded"] or c["source"] != pool or c["requested_depth"] != depth:
+            fail(f"{qid}: rerank response does not match the request (pool {pool}, depth {depth}): degraded={corpus['degraded']} candidates={ {k: c[k] for k in ('source', 'requested_depth', 'pool_size')} }")
+        check_isolation("semantic", qid, c["semantic"]["corpus"], docs)
+        if pool == "hybrid":
+            if c["keyword"] is None or c["keyword"]["status"] != "ok":
+                fail(f"{qid}: hybrid pool is degraded: {c['keyword']}")
+            check_isolation("keyword", qid, c["keyword"]["corpus"], docs)
+            if c["rrf_k"] != RRF_K:
+                fail(f"{qid}: server used rrf_k {c['rrf_k']} for the pool order, the run asked for {RRF_K}")
+        elif c["keyword"] is not None:
+            fail(f"{qid}: a semantic pool must not carry a keyword block")
+        if corpus["rerank"]["pairs_scored"] != c["pool_size"] or len(corpus["pool"]) != c["pool_size"]:
+            fail(f"{qid}: pairs scored {corpus['rerank']['pairs_scored']} / pool entries {len(corpus['pool'])} != pool size {c['pool_size']}")
+        if corpus["reranker"]["output"] != "raw_logit":
+            fail(f"{qid}: reranker output is {corpus['reranker']['output']!r}, expected raw_logit")
+        return
     if corpus["documents"] != n_docs or corpus["stored_chunks"] != n_chunks:
         fail(f"{qid}: keyword corpus block does not describe the corpus: {corpus}")
     if not (corpus["stored_chunks"] == corpus["indexed_chunks"] == corpus["index_total_chunks"]):
@@ -287,26 +351,72 @@ def check_isolation(strategy: str, qid: str, corpus: dict, docs: list[dict]) -> 
         fail(f"{qid}: {corpus['stale_hits_dropped']} stale hits dropped; the index is behind PostgreSQL")
 
 
-def run_strategy(client: httpx.Client, strategy: str, queries: list[dict], docs: list[dict], document_ids: list[str]) -> dict:
-    """Every labelled query once at top_k=50, then the top-5 latency pass. Returns the per-strategy block."""
+def warm_up(client: httpx.Client, strategy: str, queries: list[dict], document_ids: list[str], requests: int) -> None:
+    """Unrecorded requests before a block is measured: the first request after a
+    model load pays for lazy allocations and cold caches (hundreds of ms for the
+    cross-encoder), which would otherwise land in one query's latency. The first
+    labelled query is sent `requests` times at the measured top_k; status is
+    checked, the responses are discarded, nothing is recorded but the procedure."""
+    for _ in range(requests):
+        search(client, strategy, queries[0]["query"], TOP_K, document_ids)
+
+
+def run_strategy(client: httpx.Client, strategy: str, queries: list[dict], docs: list[dict], document_ids: list[str], warmup: int) -> dict:
+    """Warm-up, then every labelled query once at top_k=50, then the top-5 latency pass. Returns the per-strategy block."""
+    warm_up(client, strategy, queries, document_ids, warmup)
     evaluations: list[QueryEvaluation] = []
     raw_queries: list[dict] = []
     top_k_latencies: list[float] = []
     depth = hybrid_depth(strategy)
+    spec = rerank_spec(strategy)
     candidates: list[dict] = []
-    print(f"\n{strategy} ({endpoint_and_body(strategy, 'x', 1, [])[0]}" + (f", candidate depth {depth}, RRF k {RRF_K}" if depth else "") + ")")
+    pools: list[dict] = []
+    rerank_stats: list[dict] = []
+    reranker_model: dict | None = None
+    describe = f", candidate depth {depth}, RRF k {RRF_K}" if depth else (f", {spec[0]} pool, depth {spec[1]}" if spec else "")
+    print(f"\n{strategy} ({endpoint_and_body(strategy, 'x', 1, [])[0]}{describe}; {warmup} warm-up request(s) sent, not recorded)")
     for q in queries:
         body, ms = search(client, strategy, q["query"], TOP_K, document_ids)
+        labels = [Label(r["document"], r["section"]) for r in q["relevant"]]
+        extra: dict = {}
         if depth is not None:
             check_isolation(strategy, q["id"], body, docs)
             corpus = {"semantic": body["strategies"]["semantic"]["corpus"], "keyword": body["strategies"]["keyword"]["corpus"]}
             candidates.append({"semantic": body["strategies"]["semantic"]["candidates"], "keyword": body["strategies"]["keyword"]["candidates"],
                                "fused": body["fusion"]["fused_candidates"], "both": body["fusion"]["both_strategies"],
                                "server_ms": {"semantic": body["strategies"]["semantic"]["latency_ms"], "keyword": body["strategies"]["keyword"]["latency_ms"]}})
+            extra["candidates"] = candidates[-1]
+        elif spec is not None:
+            check_isolation(strategy, q["id"], body, docs)
+            c, kw = body["candidates"], body["candidates"]["keyword"]
+            corpus = {"semantic": c["semantic"]["corpus"], "keyword": kw["corpus"] if kw else None}
+            candidates.append({"semantic": c["semantic"]["candidates"], "keyword": kw["candidates"] if kw else None,
+                               "pool": c["pool_size"], "both": c["both_strategies"],
+                               "server_ms": {"semantic": c["semantic"]["latency_ms"], "keyword": kw["latency_ms"] if kw else None}})
+            # The pool BEFORE reranking: ranked by pool_rank, matched by document + headings (no text in the pool block).
+            pool_hits = [
+                Hit(rank=p["candidate"]["pool_rank"], score=p["score"], document=document_stem(p["document"]["filename"] or ""),
+                    headings=tuple(h["text"] for h in p["heuristic_headings"]), chunk_id=p["chunk_id"], chunk_index=p["index"])
+                for p in body["pool"]
+            ]
+            pool_ev = QueryEvaluation.build(q["id"], q["type"], labels, pool_hits)
+            pools.append(pool_summary(pool_ev) if labels else {"pool_size": len(pool_hits)})
+            rerank_stats.append({k: body["rerank"][k] for k in ("pairs_scored", "truncated_pairs", "query_tokens", "batch_size", "batches", "queue_wait_ms", "inference_ms")})
+            reranker_model = body["reranker"]
+            extra.update({
+                "candidates": candidates[-1], "pool_summary": pools[-1], "rerank": rerank_stats[-1],
+                "pool": [
+                    {"pool_rank": p["candidate"]["pool_rank"], "semantic_rank": p["candidate"]["semantic_rank"], "keyword_rank": p["candidate"]["keyword_rank"],
+                     "rerank_rank": p["rerank_rank"], "score": p["score"], "sigmoid_score": p["sigmoid_score"], "truncated": p["truncated"],
+                     "chunk_id": p["chunk_id"], "document": document_stem(p["document"]["filename"] or ""), "chunk_index": p["index"],
+                     "headings": [h["text"] for h in p["heuristic_headings"]],
+                     "matched_sections": [{"document": l.document, "section": l.section} for l in sorted(m, key=lambda x: (x.document, x.section))]}
+                    for p, (h, m) in zip(body["pool"], sorted(zip(pool_ev.hits, pool_ev.matched), key=lambda hm: hm[0].rank))
+                ],
+            })
         else:
             corpus = body["corpus"]
             check_isolation(strategy, q["id"], corpus, docs)
-        labels = [Label(r["document"], r["section"]) for r in q["relevant"]]
         hits = [Hit.from_api(h) for h in body["results"]]
         ev = QueryEvaluation.build(q["id"], q["type"], labels, hits)
         evaluations.append(ev)
@@ -315,20 +425,27 @@ def run_strategy(client: httpx.Client, strategy: str, queries: list[dict], docs:
             "id": q["id"], "type": q["type"], "query": q["query"], "notes": q.get("notes"),
             "labels": [{"document": l.document, "section": l.section} for l in labels],
             "latency_ms": ms, "query_token_count": body.get("query_token_count"), "corpus": corpus,
-            **({"candidates": candidates[-1]} if depth is not None else {}),
+            **extra,
             "hits": [
                 {
                     "rank": h.rank, "score": h.score, "chunk_id": h.chunk_id, "document": h.document,
                     "chunk_index": h.chunk_index, "headings": list(h.headings),
                     "matched_sections": [{"document": l.document, "section": l.section} for l in sorted(m, key=lambda x: (x.document, x.section))],
                     **({"contributions": next((r["contributions"] for r in body["results"] if r["chunk_id"] == h.chunk_id), None)} if depth is not None else {}),
+                    **({"candidate": next((r["candidate"] for r in body["results"] if r["chunk_id"] == h.chunk_id), None),
+                        "sigmoid_score": next((r["sigmoid_score"] for r in body["results"] if r["chunk_id"] == h.chunk_id), None),
+                        "truncated": next((r["truncated"] for r in body["results"] if r["chunk_id"] == h.chunk_id), None)} if spec is not None else {}),
                 }
                 for h, m in zip(ev.hits, ev.matched)
             ],
         })
         first = ev.first_relevant_rank() if ev.has_labels else None
         top1 = f"top-1 {hits[0].score:.3f}" if hits else "no hits   "
-        print(f"  {q['id']} {q['type']:<14} {ms:6.0f} ms  {top1}  " + (f"first relevant rank {first}" if ev.has_labels else "out-of-corpus"))
+        pool_note = ""
+        if spec is not None and labels:
+            ps = pools[-1]
+            pool_note = f"  pool {ps['pool_size']:>3} R {ps['section_recall']:.2f} first@pool {ps['first_relevant_pool_rank']}  rerank {rerank_stats[-1]['inference_ms']:5.0f} ms"
+        print(f"  {q['id']} {q['type']:<14} {ms:6.0f} ms  {top1}  " + (f"first relevant rank {first}" if ev.has_labels else "out-of-corpus") + pool_note)
 
     top5_latencies = [search(client, strategy, q["query"], 5, document_ids)[1] for q in queries]
     block = {
@@ -337,7 +454,7 @@ def run_strategy(client: httpx.Client, strategy: str, queries: list[dict], docs:
         "threshold_analysis": threshold_analysis(evaluations, threshold_grid(**THRESHOLDS)) if strategy == "semantic" else None,
         "latency": {"top_k_request": latency_stats(top_k_latencies), "top_5_reference": latency_stats(top5_latencies)},
         "failures": failures(evaluations),
-        "limitations": LIMITATIONS if strategy == "semantic" else (HYBRID_LIMITATIONS if depth is not None else KEYWORD_LIMITATIONS),
+        "limitations": LIMITATIONS if strategy == "semantic" else (HYBRID_LIMITATIONS if depth is not None else (RERANK_LIMITATIONS if spec is not None else KEYWORD_LIMITATIONS)),
         "queries": raw_queries,
     }
     if depth is not None:
@@ -348,17 +465,41 @@ def run_strategy(client: httpx.Client, strategy: str, queries: list[dict], docs:
             "min_candidates": {k: min(c[k] for c in candidates) for k in ("semantic", "keyword", "fused")},
             "mean_server_ms": {k: sum(c["server_ms"][k] for c in candidates) / n for k in ("semantic", "keyword")},
         }
+    if spec is not None:
+        n = len(candidates)
+        labelled = [p for p in pools if "section_recall" in p]
+        inference = sorted(r["inference_ms"] for r in rerank_stats)
+        block["rerank"] = {
+            "method": "cross_encoder", "model": reranker_model, "candidates": spec[0], "candidate_depth": spec[1], "rrf_k": RRF_K if spec[0] == "hybrid" else None,
+            "allow_degraded": False, "top_k": TOP_K,
+            "mean_candidates": {"semantic": sum(c["semantic"] for c in candidates) / n,
+                                "keyword": (sum(c["keyword"] for c in candidates) / n) if spec[0] == "hybrid" else None,
+                                "both": sum(c["both"] for c in candidates) / n},
+            "mean_pool_size": sum(c["pool"] for c in candidates) / n, "min_pool_size": min(c["pool"] for c in candidates), "max_pool_size": max(c["pool"] for c in candidates),
+            "in_corpus_queries": len(labelled),
+            "mean_pool_section_recall": sum(p["section_recall"] for p in labelled) / len(labelled) if labelled else None,
+            "queries_with_full_pool_recall": sum(1 for p in labelled if p["section_recall"] == 1.0),
+            "queries_with_relevant_in_pool": sum(1 for p in labelled if p["first_relevant_pool_rank"] is not None),
+            "pairs_scored_total": sum(r["pairs_scored"] for r in rerank_stats), "truncated_pairs_total": sum(r["truncated_pairs"] for r in rerank_stats),
+            "batch_size": rerank_stats[0]["batch_size"] if rerank_stats else None,
+            "mean_inference_ms": sum(inference) / n, "p95_inference_ms": inference[max(0, math.ceil(0.95 * n) - 1)], "max_inference_ms": inference[-1],
+            "mean_queue_wait_ms": sum(r["queue_wait_ms"] for r in rerank_stats) / n, "max_queue_wait_ms": max(r["queue_wait_ms"] for r in rerank_stats),
+            "mean_server_ms": {"semantic": sum(c["server_ms"]["semantic"] for c in candidates) / n,
+                               "keyword": (sum(c["server_ms"]["keyword"] for c in candidates) / n) if spec[0] == "hybrid" else None},
+        }
     return block
 
 
 def print_summary(strategy: str, block: dict) -> None:
     overall = block["metrics"]["all_in_corpus"]["at_k"]
     lat = block["latency"]["top_k_request"]
-    print(f"{strategy:<9} all in-corpus ({block['metrics']['all_in_corpus']['queries']} queries): "
+    rr = block.get("rerank")
+    note = "" if rr is None else f"  |  pool recall {rr['mean_pool_section_recall']:.3f}, mean pool {rr['mean_pool_size']:.1f}, rerank {rr['mean_inference_ms']:.0f} ms, truncated {rr['truncated_pairs_total']}"
+    print(f"{strategy:<14} all in-corpus ({block['metrics']['all_in_corpus']['queries']} queries): "
           f"hit@1 {overall['1']['hit_rate']:.3f}  recall@5 {overall['5']['section_recall']:.3f}  "
           f"precision@5 {overall['5']['chunk_precision']:.3f}  MRR@10 {overall['10']['mrr']:.3f}  |  "
           f"top-50 latency median {lat['median_ms']:.0f} ms, p95 {lat['p95_ms']:.0f} ms; failures {len(block['failures'])}: "
-          + ", ".join(f["query_id"] for f in block["failures"]))
+          + ", ".join(f["query_id"] for f in block["failures"]) + note)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -366,10 +507,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     parser.add_argument("--label", default=None, help="output folder name (default: UTC timestamp)")
     parser.add_argument("--out", default=str(OUT_DIR))
-    parser.add_argument("--strategies", default="semantic", help="comma-separated subset of semantic,keyword,hybrid; semantic is always included")
+    parser.add_argument("--strategies", default="semantic", help="comma-separated subset of semantic,keyword,hybrid,rerank; semantic is always included")
     parser.add_argument("--hybrid-depths", default=str(config.HYBRID_DEFAULT_CANDIDATE_DEPTH), help="comma-separated candidate depths for the hybrid strategy, one block (hybrid_d<N>) each")
+    parser.add_argument("--rerank-depths", default=str(config.RERANK_DEFAULT_CANDIDATE_DEPTH), help="comma-separated candidate depths for the rerank strategy; two blocks per depth (rerank_sem_d<N>, rerank_hyb_d<N>)")
     parser.add_argument("--elasticsearch-url", default=None, help=f"for the keyword index check (default: ${config.ELASTICSEARCH_URL_ENV} / .env)")
+    parser.add_argument("--warmup", type=int, default=WARMUP_REQUESTS, help="unrecorded requests sent to each strategy block before it is measured (0 disables)")
     args = parser.parse_args(argv)
+    if args.warmup < 0:
+        fail("--warmup must be >= 0")
     strategies = [s.strip() for s in args.strategies.split(",") if s.strip()]
     unknown = [s for s in strategies if s not in STRATEGIES]
     if unknown:
@@ -382,6 +527,11 @@ def main(argv: list[str] | None = None) -> int:
         if not depths or any(d < 1 or d > config.HYBRID_MAX_CANDIDATE_DEPTH for d in depths):
             fail(f"--hybrid-depths must be within 1..{config.HYBRID_MAX_CANDIDATE_DEPTH}")
         strategies = [s for s in strategies if s != "hybrid"] + [f"hybrid_d{d}" for d in depths]
+    if "rerank" in strategies:
+        depths = sorted({int(d) for d in args.rerank_depths.split(",") if d.strip()})
+        if not depths or any(d < 1 or d > config.RERANK_MAX_CANDIDATE_DEPTH for d in depths):
+            fail(f"--rerank-depths must be within 1..{config.RERANK_MAX_CANDIDATE_DEPTH}")
+        strategies = [s for s in strategies if s != "rerank"] + [rerank_key(pool, d) for pool in ("semantic", "hybrid") for d in depths]
 
     timestamp = datetime.now(timezone.utc).replace(microsecond=0)
     label = args.label or timestamp.strftime("%Y%m%dT%H%M%SZ")
@@ -406,17 +556,29 @@ def main(argv: list[str] | None = None) -> int:
               f"({sum(1 for d in docs if d['created'])} newly ingested), chunker version {config.CHUNKER_VERSION} verified")
 
         elasticsearch = None
-        if len(strategies) > 1:  # keyword and every hybrid block rank through the same index
+        if any(uses_keyword_index(s) for s in strategies):  # keyword, hybrid and hybrid-pool rerank blocks rank through the same index
             elasticsearch = verify_keyword_index(client, docs, document_ids, args.elasticsearch_url)
             iso = elasticsearch["isolation"]
             print(f"keyword index {elasticsearch['index']} on Elasticsearch {elasticsearch['version']}: {iso['index_chunk_ids']} indexed chunk ids "
                   f"= exactly the {iso['postgres_chunk_ids']} corpus chunk ids (mapping fingerprint {elasticsearch['mapping_fingerprint'][:12]}... verified)")
 
+        reranker = None
+        if any(rerank_spec(s) for s in strategies):
+            info = client.get("/retrieval/reranker")
+            if info.status_code != 200:
+                fail(f"GET /retrieval/reranker -> {info.status_code} {info.text}: start the service with the reranker enabled")
+            reranker = info.json()
+            if not reranker["model"]["revision_verified"] or reranker["model"]["output"] != "raw_logit":
+                fail(f"reranker identity not verified or not raw-logit: {reranker['model']}")
+            print(f"reranker {reranker['model']['name']} revision {reranker['model']['revision'][:12]} fingerprint {reranker['model']['fingerprint'][:12]}... "
+                  f"(output {reranker['model']['output']}, query budget {reranker['limits']['query_content_budget']}, batch {reranker['limits']['batch_size']})")
+
         queries = json.loads(QUERIES_FILE.read_text(encoding="utf-8"))["queries"]
-        blocks = {s: run_strategy(client, s, queries, docs, document_ids) for s in strategies}
+        blocks = {s: run_strategy(client, s, queries, docs, document_ids, args.warmup) for s in strategies}
 
     results = {
-        "run": {"label": label, "timestamp": timestamp.isoformat(), "query_count": len(queries), "strategy": "semantic", "strategies": strategies},
+        "run": {"label": label, "timestamp": timestamp.isoformat(), "query_count": len(queries), "strategy": "semantic", "strategies": strategies,
+                "warmup": {"requests_per_block": args.warmup, "query_id": queries[0]["id"], "top_k": TOP_K, "recorded": False}},
         "config": {
             "base_url": args.base_url, "top_k": TOP_K, "k_values": list(K_VALUES), "threshold_grid": THRESHOLDS,
             "queries_file": str(QUERIES_FILE.relative_to(ROOT)), "coverage_k": 5, "irrelevant_k": 5,
@@ -430,6 +592,7 @@ def main(argv: list[str] | None = None) -> int:
             "corpus": [{k: d[k] for k in ("filename", "sha256", "document_id", "chunk_count", "created", "stored_chunker_version")} for d in docs],
             "corpus_sha256": hashlib.sha256("".join(d["sha256"] for d in docs).encode()).hexdigest(),
             **({"elasticsearch": elasticsearch} if elasticsearch is not None else {}),
+            **({"reranker": reranker} if reranker is not None else {}),
         },
         **blocks["semantic"],
         **{s: blocks[s] for s in strategies if s != "semantic"},

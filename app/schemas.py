@@ -10,6 +10,8 @@ from app.config import (
     HYBRID_DEFAULT_CANDIDATE_DEPTH,
     HYBRID_MAX_CANDIDATE_DEPTH,
     QUERY_MAX_CHARS,
+    RERANK_DEFAULT_CANDIDATE_DEPTH,
+    RERANK_MAX_CANDIDATE_DEPTH,
     RRF_DEFAULT_K,
     RRF_MAX_K,
     RRF_MIN_K,
@@ -468,3 +470,136 @@ class HybridSearchResponse(BaseModel):
     degraded: bool = Field(description="True when the keyword strategy was not available and the results are semantic-only.")
     strategies: dict[str, SemanticStrategyModel | KeywordStrategyModel]
     results: list[HybridHitModel]
+
+
+# --- Reranking (cross-encoder second stage over a candidate pool) ------------------------------------
+
+
+class RerankRequest(BaseModel):
+    query: str = Field(max_length=QUERY_MAX_CHARS, description="Search text. Embedded for the first stage (its token budget applies) and paired with every candidate for the reranker (its own budget applies; the query is never truncated). Blank is rejected.")
+    top_k: int = Field(
+        default=SEARCH_DEFAULT_TOP_K, ge=1, le=SEARCH_MAX_TOP_K,
+        description="Reranked hits to return: at most min(top_k, pool_size). A larger top_k never fetches deeper candidates.",
+    )
+    document_ids: list[UUID] | None = Field(
+        default=None, min_length=1, max_length=SEARCH_MAX_DOCUMENT_IDS,
+        description="Restrict the first stage to these documents. Omit (or null) for everything; an empty list is rejected.",
+    )
+    candidates: Literal["semantic", "hybrid"] = Field(
+        default="semantic",
+        description="Candidate pool: 'semantic' = the semantic top-N; 'hybrid' = the union of the semantic top-N and the keyword top-N "
+        "(deduplicated by chunk id, stale keyword ids dropped, ordered by RRF for the pool_rank diagnostic).",
+    )
+    candidate_depth: int = Field(
+        default=RERANK_DEFAULT_CANDIDATE_DEPTH, ge=1, le=RERANK_MAX_CANDIDATE_DEPTH,
+        description="Candidates requested from EACH first-stage strategy (N). The reranker scores at most N (semantic) or 2N (hybrid) pairs.",
+    )
+    rrf_k: int = Field(default=RRF_DEFAULT_K, ge=RRF_MIN_K, le=RRF_MAX_K, description="RRF constant for the hybrid pool order (pool_rank); does not affect the reranked order.")
+    allow_degraded: bool = Field(
+        default=True,
+        description="candidates=hybrid only: when Elasticsearch is not configured, unreachable or has no index, true = rerank the semantic pool "
+        "and answer degraded=true; false = answer the keyword 503. Unexpected errors are never degraded.",
+    )
+
+
+class CandidateRanksModel(BaseModel):
+    pool_rank: int = Field(description="Position in the candidate pool BEFORE reranking (semantic rank for a semantic pool; RRF order for a hybrid pool).")
+    semantic_rank: int | None = Field(description="Rank in the semantic top-N, or null when the semantic search did not return this chunk.")
+    semantic_score: float | None = Field(description="Cosine similarity in [-1, 1], or null.")
+    keyword_rank: int | None = Field(description="Rank in the keyword top-N after dropping stale ids and duplicates, or null (semantic pool, degraded, or not returned).")
+    keyword_score: float | None = Field(description="BM25 score (unbounded), or null.")
+
+
+class RerankHitModel(SearchHitModel):
+    score: float = Field(description="The cross-encoder's RAW LOGIT for (query, chunk text): one unbounded real number, higher = more relevant, not comparable across queries and not a probability.")
+    sigmoid_score: float = Field(description="sigmoid(score), in (0, 1), for readability only. NOT a calibrated probability of relevance.")
+    candidate: CandidateRanksModel
+    passage_tokens: int = Field(description="Content tokens of the chunk text under the reranker's tokenizer, before any truncation.")
+    truncated: bool = Field(description="True when query + chunk exceeded the reranker's limit and the chunk text was cut (the query never is).")
+
+
+class PoolEntryModel(BaseModel):
+    """One candidate of the full pool with its first-stage ranks and its reranked
+    position, so a caller (the evaluation runner) can measure the pool itself
+    independently of top_k. Carries identity and headings, not the chunk text."""
+
+    chunk_id: UUID
+    document_id: UUID
+    index: int
+    document: SearchDocumentModel
+    heuristic_headings: list[HeadingRefModel]
+    candidate: CandidateRanksModel
+    rerank_rank: int = Field(description="Position after reranking (1 = best); results[] is the first top_k of this order.")
+    score: float = Field(description="Raw logit.")
+    sigmoid_score: float
+    passage_tokens: int
+    truncated: bool
+
+
+class RerankerSummary(BaseModel):
+    name: str
+    revision: str | None
+    revision_verified: bool
+    fingerprint: str
+    max_tokens: int
+    output: str = Field(description="'raw_logit': what `score` is (verified at load time).")
+
+
+class RerankStatsModel(BaseModel):
+    pairs_scored: int = Field(description="Pairs sent to the reranker = pool_size (0 means no inference ran).")
+    truncated_pairs: int = Field(description="Pairs whose chunk text was cut to fit max_tokens (the query is never cut).")
+    query_tokens: int = Field(description="Content tokens of the query under the reranker's tokenizer.")
+    query_budget: int = Field(description="Most content tokens a query may have: max_tokens minus pair special tokens minus 1.")
+    max_tokens: int
+    batch_size: int = Field(description="Pairs per forward pass.")
+    batches: int
+    queue_wait_ms: float = Field(description="Time spent waiting for the shared inference slot before the reranker started.")
+    inference_ms: float = Field(description="Preparation + forward passes over all batches, inside the inference slot.")
+
+
+class CandidatePoolModel(BaseModel):
+    source: Literal["semantic", "hybrid"]
+    requested_depth: int
+    pool_size: int = Field(description="Distinct candidates actually reranked (<= depth for semantic, <= 2*depth for hybrid).")
+    rrf_k: int | None = Field(description="RRF constant used for the hybrid pool order; null for a semantic pool.")
+    both_strategies: int = Field(description="Pool candidates returned by both strategies (0 for a semantic pool).")
+    semantic: SemanticStrategyModel
+    keyword: KeywordStrategyModel | None = Field(description="null for a semantic pool; for a hybrid pool its status says whether the pool is degraded.")
+
+
+class RerankResponse(BaseModel):
+    query: str
+    top_k: int
+    document_ids: list[UUID] | None
+    model: ModelSummary = Field(description="The embedding model of the first stage.")
+    reranker: RerankerSummary
+    candidates: CandidatePoolModel
+    degraded: bool = Field(description="True when a hybrid pool fell back to semantic-only candidates.")
+    rerank: RerankStatsModel
+    pool: list[PoolEntryModel] = Field(description="Every candidate, in reranked order, with first-stage ranks: the full evidence behind results[].")
+    results: list[RerankHitModel]
+
+
+class RerankerIdentityModel(BaseModel):
+    name: str
+    source: Literal["hub", "local_path"]
+    revision: str | None
+    revision_verified: bool
+    fingerprint: str
+    max_tokens: int
+    special_tokens_per_pair: int
+    output: str
+    library_versions: dict[str, str]
+
+
+class RerankerLimitsModel(BaseModel):
+    query_content_budget: int
+    batch_size: int
+    default_candidate_depth: int
+    max_candidate_depth: int
+
+
+class RerankerInfoResponse(BaseModel):
+    model: RerankerIdentityModel
+    limits: RerankerLimitsModel
+    inference: InferenceStatsModel = Field(description="The inference gate is shared with the embedding model.")
