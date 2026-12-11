@@ -1,6 +1,8 @@
 """HTTP routes."""
 
+import asyncio
 import hashlib
+import time
 import uuid
 from dataclasses import asdict
 from typing import Annotated, Literal
@@ -38,12 +40,14 @@ from app.embedding import (
     TokenizerParityError,
     shared_tokenizer,
 )
-from app.errors import DocumentNotFoundError, EmptyQueryError, UnknownDocumentIdsError
+from app.errors import DocumentNotFoundError, EmptyQueryError, UnknownDocumentIdsError, public_keyword_error
+from app.fusion import RankedCandidate, dedupe, rrf
 from app.extraction import PageText, extract_pages, extract_pages_with_layout
 from app.inference import InferenceGate
 from app.keyword_index import (
     MAPPING_FINGERPRINT,
     KeywordIndex,
+    KeywordSearchError,
     KeywordSearchUnavailableError,
 )
 from app.outbox import OutboxEvent, latest_event
@@ -77,8 +81,15 @@ from app.schemas import (
     EmbedDocumentResponse,
     ErrorResponse,
     ExtractionResponse,
+    ContributionModel,
+    FusionModel,
     HeadingRefModel,
+    HybridHitModel,
+    HybridSearchRequest,
+    HybridSearchResponse,
     IndexingEventModel,
+    KeywordStrategyModel,
+    SemanticStrategyModel,
     InferenceStatsModel,
     IngestResponse,
     KeywordCorpusModel,
@@ -739,5 +750,161 @@ async def retrieval_keyword(request: Request, body: KeywordSearchRequest) -> Key
             matching_hits=hits.total,
             stale_hits_dropped=len(hits.ranked) - len(results),
         ),
+        results=results,
+    )
+
+
+# --- Hybrid retrieval (Reciprocal Rank Fusion of the two strategies above) ---------------------------
+
+_HYBRID_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
+    422: {"model": ErrorResponse, "description": "empty_query, query_too_long, unknown_document_ids or validation error."},
+    500: {"model": ErrorResponse},
+    503: {"model": ErrorResponse, "description": "Inference slot busy or database unavailable; with allow_degraded=false also the keyword 503 codes."},
+}
+
+_DEGRADED_STATUS = {"keyword_search_unavailable": "unavailable", "keyword_index_missing": "index_missing"}
+
+
+@router.post("/retrieval/hybrid", response_model=HybridSearchResponse, responses=_HYBRID_ERROR_RESPONSES)
+async def retrieval_hybrid(request: Request, body: HybridSearchRequest) -> HybridSearchResponse:
+    """Run the semantic search (/retrieval/search) and the keyword search
+    (/retrieval/keyword) CONCURRENTLY, each for `candidate_depth` candidates,
+    then fuse the two ranked lists by Reciprocal Rank Fusion (app/fusion.py)
+    and return the top_k fused chunks with every strategy's rank, score and
+    RRF term. Candidates are identified by their PostgreSQL chunk UUID (the
+    Elasticsearch _id is the same UUID), so a chunk found by both strategies
+    is one fused candidate. Keyword candidates are additionally restricted to
+    documents embedded by the loaded model, so both strategies rank the same
+    documents; that filter does not by itself prove the index is in sync, so
+    the keyword block keeps the stored/indexed/index-total diagnostics.
+
+    Degraded mode: when Elasticsearch is not configured, unreachable or has no
+    index (the expected availability failures), the response is 200 with
+    degraded=true and semantic-only fusion, or the keyword 503 when
+    allow_degraded=false. Any other error is an error response: semantic
+    failures (inference busy, database) and unexpected exceptions are never
+    turned into a degraded answer."""
+    if not body.query.strip():
+        raise EmptyQueryError("Query is empty.")
+    db, model, gate = _database(request), _embedder(request), _gate(request)
+    index: KeywordIndex | None = request.app.state.keyword_index
+    ids = list(body.document_ids) if body.document_ids is not None else None
+    fingerprint = model.identity.fingerprint
+
+    # 1. Validate the filter once, for both strategies, and count the source of truth.
+    def precheck():
+        with db.connection() as conn, conn.transaction():
+            missing = missing_document_ids(conn, ids) if ids is not None else []
+            return missing, (keyword_corpus_counts(conn, ids) if not missing else None)
+
+    missing, kw_counts = await run_in_threadpool(precheck)
+    if missing:
+        raise UnknownDocumentIdsError("Unknown document ids: " + ", ".join(str(i) for i in missing) + ".")
+
+    # 2. Both strategies concurrently (two worker threads; the inference gate still serializes embedding).
+    def semantic():
+        t0 = time.perf_counter()
+        embedded = gate.run(lambda: model.embed_query(body.query))
+        vector = embedded.vectors[0]
+        if vector.shape != (model.identity.dimension,) or not np.isfinite(vector).all():
+            raise EmbeddingOutputError(f"bad query vector shape {vector.shape}")
+        with db.connection() as conn:
+            result = search(conn, vector, fingerprint, body.candidate_depth, ids)
+        return embedded, result, (time.perf_counter() - t0) * 1000
+
+    def keyword():
+        t0 = time.perf_counter()
+        if index is None:
+            raise KeywordSearchUnavailableError("keyword search is not configured (ELASTICSEARCH_URL unset)")
+        hits = index.search(body.query, body.candidate_depth, ids, model_fingerprint=fingerprint)
+        return hits, index.count(ids), index.count(None), (time.perf_counter() - t0) * 1000
+
+    sem_outcome, kw_outcome = await asyncio.gather(run_in_threadpool(semantic), run_in_threadpool(keyword), return_exceptions=True)
+    if isinstance(sem_outcome, BaseException):
+        raise sem_outcome  # semantic is required: its errors keep their own status codes
+    embedded, sem_result, sem_ms = sem_outcome
+
+    kw_block: KeywordStrategyModel
+    kw_ranked = []
+    if isinstance(kw_outcome, BaseException):
+        if not isinstance(kw_outcome, KeywordSearchError) or getattr(kw_outcome, "status_code", 500) != 503:
+            raise kw_outcome  # programming errors and unexpected Elasticsearch failures are never "degraded"
+        if not body.allow_degraded:
+            raise kw_outcome
+        _, code, message = public_keyword_error(kw_outcome)
+        status = "not_configured" if "not configured" in kw_outcome.message else _DEGRADED_STATUS.get(code, "unavailable")
+        kw_block = KeywordStrategyModel(status=status, requested_depth=body.candidate_depth, candidates=0, stale_hits_dropped=0,
+                                        latency_ms=0.0, corpus=None, index=None, error_code=code, error_message=message)
+    else:
+        kw_hits, kw_indexed, kw_total, kw_ms = kw_outcome
+        kw_ranked = [RankedCandidate(r.chunk_id, r.score) for r in kw_hits.ranked]
+
+    # 3. Hydrate the union of candidates once; keyword ids missing from PostgreSQL are stale and dropped BEFORE fusion.
+    sem_ranked = dedupe(RankedCandidate(h.chunk_id, h.score) for h in sem_result.hits)
+    sem_rows = {h.chunk_id: h for h in sem_result.hits}
+    keyword_only = [c.chunk_id for c in kw_ranked if c.chunk_id not in sem_rows]
+
+    def hydrate() -> dict:
+        with db.connection() as conn:
+            return fetch_chunks_by_ids(conn, keyword_only)
+
+    stored = await run_in_threadpool(hydrate) if keyword_only else {}
+    stale = [c.chunk_id for c in kw_ranked if c.chunk_id not in sem_rows and c.chunk_id not in stored]
+    kw_live = dedupe(kw_ranked, drop=stale)
+    if not isinstance(kw_outcome, BaseException):
+        kw_block = KeywordStrategyModel(
+            status="ok", requested_depth=body.candidate_depth, candidates=len(kw_live), stale_hits_dropped=len(stale), latency_ms=kw_ms,
+            corpus=KeywordCorpusModel(documents=kw_counts.documents, stored_chunks=kw_counts.stored_chunks, indexed_chunks=kw_indexed,
+                                      index_total_chunks=kw_total, matching_hits=kw_hits.total, stale_hits_dropped=len(stale)),
+            index=KeywordIndexModel(name=index.index, analyzer=KEYWORD_ANALYZER, fields=list(KEYWORD_SEARCH_FIELDS), mapping_fingerprint=MAPPING_FINGERPRINT),
+        )
+
+    # 4. Fuse by rank, order deterministically, slice.
+    def meta(chunk_id: uuid.UUID):
+        row = sem_rows.get(chunk_id) or stored[chunk_id]
+        return row.document_id, row.chunk_index
+
+    by_strategy = {"semantic": sem_ranked}
+    if kw_block.status == "ok":
+        by_strategy["keyword"] = kw_live
+    fused = rrf(by_strategy, body.rrf_k, tie_break=meta)
+
+    results: list[HybridHitModel] = []
+    for position, f in enumerate(fused[: body.top_k], start=1):
+        row = sem_rows.get(f.chunk_id) or stored[f.chunk_id]
+        results.append(
+            HybridHitModel(
+                rank=position,
+                score=f.score,
+                chunk_id=f.chunk_id,
+                document_id=row.document_id,
+                index=row.chunk_index,
+                text=row.text,
+                token_count=row.token_count,
+                page_start=row.page_start,
+                page_end=row.page_end,
+                heuristic_headings=row.headings,
+                segments=row.segments,
+                document=SearchDocumentModel(filename=row.filename, sha256=row.sha256, created_at=row.created_at),
+                contributions={
+                    name: (ContributionModel(rank=c.rank, score=c.score, rrf=c.rrf) if (c := f.contributions.get(name)) else None)
+                    for name in ("semantic", "keyword")
+                },
+            )
+        )
+
+    return HybridSearchResponse(
+        query=body.query,
+        top_k=body.top_k,
+        document_ids=body.document_ids,
+        model=_model_summary(model),
+        fusion=FusionModel(k=body.rrf_k, candidate_depth=body.candidate_depth, fused_candidates=len(fused),
+                           both_strategies=sum(1 for f in fused if f.strategies == 2), model_fingerprint_filter=True),
+        degraded=kw_block.status != "ok",
+        strategies={
+            "semantic": SemanticStrategyModel(status="ok", requested_depth=body.candidate_depth, candidates=len(sem_ranked), latency_ms=sem_ms,
+                                              query_token_count=embedded.token_counts[0], corpus=CorpusModel(**asdict(sem_result.counts))),
+            "keyword": kw_block,
+        },
         results=results,
     )

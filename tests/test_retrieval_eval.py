@@ -409,6 +409,35 @@ def test_two_strategies_of_one_run_compare_and_render_as_a_strategy_comparison()
     assert "| strategy | semantic | keyword |" in md and "elasticsearch (after)" in md
 
 
+def test_hybrid_depth_blocks_are_strategy_keys_and_render_in_the_sweep_table() -> None:
+    from app.retrieval_eval import hybrid_depth, is_strategy_key, render_strategy_sweep, strategy_keys
+
+    assert is_strategy_key("hybrid_d20") and hybrid_depth("hybrid_d20") == 20 and hybrid_depth("keyword") is None
+    assert not is_strategy_key("hybrid_20") and not is_strategy_key("rerank")
+    run = two_strategy_run()
+    run["hybrid_d10"] = {**run["keyword"], "limitations": ["rrf"], "fusion": {
+        "method": "rrf", "rrf_k": 60, "candidate_depth": 10, "allow_degraded": False, "model_fingerprint_filter": True,
+        "mean_candidates": {"semantic": 10.0, "keyword": 7.5, "fused": 14.0, "both": 3.5}, "min_candidates": {"semantic": 10, "keyword": 2, "fused": 11},
+        "mean_server_ms": {"semantic": 30.0, "keyword": 20.0}}}
+    run["run"]["strategies"] = ["semantic", "keyword", "hybrid_d10"]
+
+    assert strategy_keys(run) == ["semantic", "keyword", "hybrid_d10"]
+    hybrid = strategy_results(run, "hybrid_d10")
+    assert hybrid["run"]["strategy"] == "hybrid_d10" and hybrid["fusion"]["candidate_depth"] == 10 and "hybrid_d10" not in hybrid and "keyword" not in hybrid
+    assert "hybrid_d10" not in strategy_results(run, "semantic")
+    report = render_markdown(hybrid)
+    assert "Fusion: Reciprocal Rank Fusion, k = 60, candidate depth 10 per strategy" in report and "fused RRF scores are sums" in report
+    assert "Elasticsearch `9.6.0`" in report  # the index provenance applies to every strategy that ranks through it
+    cmp = compare_results(strategy_results(run, "semantic"), hybrid)
+    assert cmp["after"]["fusion"] == {"rrf_k": 60, "candidate_depth": 10} and cmp["before"]["fusion"] is None
+    assert "| fusion | — | RRF k=60, depth 10 |" in render_comparison(cmp)
+
+    sweep = render_strategy_sweep(run, focus_ids=["q1"])
+    assert "| strategy | fusion | mean candidates" in sweep
+    assert "| hybrid_d10 | RRF k=60, depth 10 | 10.0 / 7.5 / 14.0 |" in sweep and "| semantic | — | — |" in sweep
+    assert "| q1* |" in sweep and "## First relevant rank per in-corpus query" in sweep
+
+
 def test_keyword_report_renders_without_a_threshold_grid_and_with_the_index_provenance() -> None:
     run = two_strategy_run()
     md = render_markdown(strategy_results(run, "keyword"))

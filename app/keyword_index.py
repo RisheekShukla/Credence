@@ -152,7 +152,9 @@ def stored_mapping_fingerprint(get_mapping_response: dict[str, Any], index: str)
 # --- Query -----------------------------------------------------------------------------------
 
 
-def search_body(query: str, top_k: int, document_ids: list[uuid.UUID] | None) -> dict[str, Any]:
+def search_body(
+    query: str, top_k: int, document_ids: list[uuid.UUID] | None, model_fingerprint: str | None = None
+) -> dict[str, Any]:
     """The Query DSL for one keyword search.
 
     multi_match best_fields: each field is scored with BM25 separately and the
@@ -161,12 +163,21 @@ def search_body(query: str, top_k: int, document_ids: list[uuid.UUID] | None) ->
     Sorting by _score then (document_id, chunk_index) makes equal BM25 scores
     come back in a deterministic order, like the SQL search. `_source: false`
     because hits are hydrated from PostgreSQL. track_total_hits gives the exact
-    number of matching chunks (ES otherwise stops counting at 10,000)."""
+    number of matching chunks (ES otherwise stops counting at 10,000).
+    `model_fingerprint` (hybrid search only) additionally filters to chunks of
+    documents embedded by that model, so the keyword candidates come from the
+    same documents the semantic search can see; /retrieval/keyword alone does
+    not filter by vector space (BM25 does not care)."""
     bool_query: dict[str, Any] = {
         "must": [{"multi_match": {"query": query, "fields": list(config.KEYWORD_SEARCH_FIELDS), "type": "best_fields"}}],
     }
+    filters: list[dict[str, Any]] = []
     if document_ids is not None:
-        bool_query["filter"] = [{"terms": {"document_id": [str(i) for i in document_ids]}}]
+        filters.append({"terms": {"document_id": [str(i) for i in document_ids]}})
+    if model_fingerprint is not None:
+        filters.append({"term": {"model_fingerprint": model_fingerprint}})
+    if filters:
+        bool_query["filter"] = filters
     return {
         "query": {"bool": bool_query},
         "size": top_k,
@@ -266,9 +277,11 @@ class KeywordIndex:
     def close(self) -> None:
         self.client.close()
 
-    def search(self, query: str, top_k: int, document_ids: list[uuid.UUID] | None) -> KeywordHits:
+    def search(
+        self, query: str, top_k: int, document_ids: list[uuid.UUID] | None, model_fingerprint: str | None = None
+    ) -> KeywordHits:
         try:
-            raw = self.client.search(index=self.index, body=search_body(query, top_k, document_ids))
+            raw = self.client.search(index=self.index, body=search_body(query, top_k, document_ids, model_fingerprint))
         except Exception as exc:  # noqa: BLE001
             raise _wrap(exc) from exc
         hits = raw["hits"]

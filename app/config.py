@@ -214,3 +214,19 @@ help, so the event fails at once with the item errors kept."""
 OUTBOX_STARTUP_MAX_WAIT_SECONDS: Final[float] = 30.0
 """`python -m app.outbox run` waits for an unreachable node at startup with
 1, 2, 4 ... s between tries, capped here; `run --once` exits 1 instead."""
+
+# --- Hybrid retrieval (Phase 10: Reciprocal Rank Fusion of semantic + keyword) -------------
+HYBRID_DEFAULT_CANDIDATE_DEPTH: Final[int] = 20
+HYBRID_MAX_CANDIDATE_DEPTH: Final[int] = 100
+"""Candidates taken from EACH strategy before fusion. Independent of top_k:
+the fused list holds at most (candidates found by semantic + candidates found
+by keyword) distinct chunks, and the response returns min(top_k, that) hits.
+A top_k above the fused list length is NOT satisfied by fetching deeper."""
+
+RRF_DEFAULT_K: Final[int] = 60
+RRF_MIN_K: Final[int] = 1
+RRF_MAX_K: Final[int] = 1000
+"""Reciprocal Rank Fusion constant: fused score = sum over strategies of
+1 / (k + rank). Small k makes top ranks dominate; large k flattens the
+contribution curve so agreement between strategies matters more. 60 is the
+value from the original RRF paper (Cormack, Clarke, Buettcher 2009)."""

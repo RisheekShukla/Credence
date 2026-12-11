@@ -6,7 +6,17 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from app.config import QUERY_MAX_CHARS, SEARCH_DEFAULT_TOP_K, SEARCH_MAX_DOCUMENT_IDS, SEARCH_MAX_TOP_K
+from app.config import (
+    HYBRID_DEFAULT_CANDIDATE_DEPTH,
+    HYBRID_MAX_CANDIDATE_DEPTH,
+    QUERY_MAX_CHARS,
+    RRF_DEFAULT_K,
+    RRF_MAX_K,
+    RRF_MIN_K,
+    SEARCH_DEFAULT_TOP_K,
+    SEARCH_MAX_DOCUMENT_IDS,
+    SEARCH_MAX_TOP_K,
+)
 
 
 class PageResult(BaseModel):
@@ -301,7 +311,10 @@ class SearchDocumentModel(BaseModel):
 
 class SearchHitModel(BaseModel):
     rank: int
-    score: float = Field(description="Cosine similarity (1 - cosine distance), higher is closer. No threshold is applied.")
+    score: float = Field(
+        description="Cosine similarity (1 - cosine distance), in [-1, 1]; higher is closer. Unit-length embeddings of "
+        "natural text in practice score above 0, but the range is not [0, 1]. No threshold is applied."
+    )
     chunk_id: UUID
     document_id: UUID
     index: int
@@ -375,3 +388,83 @@ class KeywordSearchResponse(BaseModel):
     index: KeywordIndexModel
     corpus: KeywordCorpusModel
     results: list[KeywordHitModel]
+
+
+# --- Hybrid retrieval (Reciprocal Rank Fusion of semantic + keyword) ------------------------------
+
+
+class HybridSearchRequest(BaseModel):
+    query: str = Field(max_length=QUERY_MAX_CHARS, description="Search text. Embedded for the semantic side (token budget applies), analyzed by Elasticsearch for the keyword side. Blank is rejected.")
+    top_k: int = Field(
+        default=SEARCH_DEFAULT_TOP_K, ge=1, le=SEARCH_MAX_TOP_K,
+        description="Fused hits to return. Independent of candidate_depth: at most min(top_k, fused_candidates) hits come back; "
+        "a larger top_k never fetches deeper candidates.",
+    )
+    document_ids: list[UUID] | None = Field(
+        default=None, min_length=1, max_length=SEARCH_MAX_DOCUMENT_IDS,
+        description="Restrict both strategies to these documents. Omit (or null) to search everything; an empty list is rejected.",
+    )
+    candidate_depth: int = Field(
+        default=HYBRID_DEFAULT_CANDIDATE_DEPTH, ge=1, le=HYBRID_MAX_CANDIDATE_DEPTH,
+        description="Candidates requested from EACH strategy before fusion (semantic top-N, keyword top-N).",
+    )
+    rrf_k: int = Field(default=RRF_DEFAULT_K, ge=RRF_MIN_K, le=RRF_MAX_K, description="RRF constant: each strategy adds 1 / (rrf_k + rank).")
+    allow_degraded: bool = Field(
+        default=True,
+        description="When Elasticsearch is not configured, unreachable or has no index: true = answer 200 with semantic-only fusion "
+        "and degraded=true; false = answer the keyword 503 instead. Unexpected errors are never degraded.",
+    )
+
+
+class ContributionModel(BaseModel):
+    rank: int = Field(description="Rank within this strategy's candidate list, after dropping stale ids and duplicates (1-based, compact).")
+    score: float = Field(description="The strategy's own score: cosine similarity in [-1, 1], or BM25 (unbounded).")
+    rrf: float = Field(description="1 / (rrf_k + rank): this strategy's share of the fused score.")
+
+
+class HybridHitModel(SearchHitModel):
+    score: float = Field(description="Fused RRF score: the sum of the strategy contributions. Not comparable with cosine or BM25 values.")
+    contributions: dict[str, ContributionModel | None] = Field(
+        description="Per strategy ('semantic', 'keyword'): rank, raw score and RRF term, or null when the strategy did not return this chunk (or was unavailable)."
+    )
+
+
+class SemanticStrategyModel(BaseModel):
+    status: str = Field(description="'ok' (semantic is required: any failure is an error response, never degraded).")
+    requested_depth: int
+    candidates: int = Field(description="Distinct candidates actually returned (may be below requested_depth on a small corpus).")
+    latency_ms: float = Field(description="Server-side: embedding (through the inference gate) + SQL search.")
+    query_token_count: int
+    corpus: CorpusModel
+
+
+class KeywordStrategyModel(BaseModel):
+    status: str = Field(description="'ok', 'not_configured', 'unavailable' or 'index_missing'. Anything but 'ok' means degraded.")
+    requested_depth: int
+    candidates: int = Field(description="Distinct live candidates used in fusion (after dropping stale ids and duplicates); 0 when not ok.")
+    stale_hits_dropped: int = Field(description="Ranked ids that no longer exist in PostgreSQL; dropped BEFORE fusion, ranks renumbered.")
+    latency_ms: float = Field(description="Server-side: the Elasticsearch calls (search + counts).")
+    corpus: KeywordCorpusModel | None = Field(description="Index synchronization diagnostics (stored vs indexed vs index total); null when not ok.")
+    index: KeywordIndexModel | None
+    error_code: str | None = Field(default=None, description="The 503 code this would have been without allow_degraded.")
+    error_message: str | None = None
+
+
+class FusionModel(BaseModel):
+    method: str = "rrf"
+    k: int
+    candidate_depth: int
+    fused_candidates: int = Field(description="Distinct chunks in the fused list before slicing to top_k.")
+    both_strategies: int = Field(description="Fused candidates returned by both strategies.")
+    model_fingerprint_filter: bool = Field(description="Keyword candidates were restricted to documents embedded by the loaded model (always true for hybrid).")
+
+
+class HybridSearchResponse(BaseModel):
+    query: str
+    top_k: int
+    document_ids: list[UUID] | None
+    model: ModelSummary
+    fusion: FusionModel
+    degraded: bool = Field(description="True when the keyword strategy was not available and the results are semantic-only.")
+    strategies: dict[str, SemanticStrategyModel | KeywordStrategyModel]
+    results: list[HybridHitModel]

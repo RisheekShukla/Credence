@@ -53,8 +53,13 @@
       <div class="strategies">
         <label><input type="checkbox" id="strategy-semantic" checked> semantic · exact cosine (pgvector)</label>
         <label><input type="checkbox" id="strategy-keyword" checked> keyword · BM25 (Elasticsearch)</label>
+        <label><input type="checkbox" id="strategy-hybrid" checked> hybrid · RRF of both</label>
+        <div class="row hybrid-params">
+          <div class="grow"><label class="label tiny" for="depth">candidate depth <span class="muted">(per strategy, 1–100)</span></label><input id="depth" type="number" min="1" max="100" value="20"></div>
+          <div class="grow"><label class="label tiny" for="rrfk">RRF k <span class="muted">(1–1000)</span></label><input id="rrfk" type="number" min="1" max="1000" value="60"></div>
+        </div>
       </div>
-      <div class="muted tiny">The threshold slider applies to cosine scores only; BM25 scores are unbounded and shown relative to the column's best score.</div>
+      <div class="muted tiny">The threshold slider applies to cosine scores only (range [-1, 1]); BM25 and fused RRF scores are unbounded / not comparable and are shown relative to the column's best score.</div>
     </section>
 
     <section>

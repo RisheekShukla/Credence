@@ -2,7 +2,7 @@
 
 The ingestion half of Credence, an intelligent loan-processing assistant (a learning project on fictional lending policies and synthetic documents). A FastAPI service that extracts text from PDFs with PyMuPDF, chunks it with full source traceability (by characters or by embedding-model tokens), embeds the chunks with a local BAAI/bge-small-en-v1.5 model and stores documents, chunks and vectors in PostgreSQL + pgvector.
 
-Milestones so far: 1 upload validation and extraction; 2 structure-aware chunking; 3A local embedding model; 3B token-aware chunking; 3C embedding endpoints with a one-at-a-time inference gate; 4 PostgreSQL + pgvector persistence with persistent document/chunk IDs and exact-duplicate detection; 5 exact cosine retrieval with a synthetic evaluation corpus; 6–7 evaluation runner, baselines and the chunker v2 fix; 8 standalone Elasticsearch BM25 keyword retrieval, benchmarked side by side with the semantic search; 9 PostgreSQL → Elasticsearch synchronization through a transactional outbox and a polling worker. No OCR, ANN index, hybrid search, reranking or LLM calls yet.
+Milestones so far: 1 upload validation and extraction; 2 structure-aware chunking; 3A local embedding model; 3B token-aware chunking; 3C embedding endpoints with a one-at-a-time inference gate; 4 PostgreSQL + pgvector persistence with persistent document/chunk IDs and exact-duplicate detection; 5 exact cosine retrieval with a synthetic evaluation corpus; 6–7 evaluation runner, baselines and the chunker v2 fix; 8 standalone Elasticsearch BM25 keyword retrieval, benchmarked side by side with the semantic search; 9 PostgreSQL → Elasticsearch synchronization through a transactional outbox and a polling worker; 10 hybrid retrieval: both strategies run concurrently and their ranks are fused with Reciprocal Rank Fusion. No OCR, ANN index, reranking or LLM calls yet.
 
 ## Setup
 
@@ -60,9 +60,9 @@ curl -F "file=@sample.pdf;type=application/pdf" http://127.0.0.1:8000/documents/
 ```bash
 pytest              # offline: no model download, no database, torch is never imported
 pytest -m model     # real-model tests for BAAI/bge-small-en-v1.5 (downloads ~134 MB the first time)
-pytest -m db        # persistence + retrieval + outbox tests against credence_test (needs docker compose up -d and TEST_DATABASE_URL)
+pytest -m db        # persistence + retrieval + keyword + hybrid + outbox tests against credence_test (needs docker compose up -d and TEST_DATABASE_URL)
 pytest -m model_db -s   # real model + test database: ingests the synthetic corpus, prints the retrieval smoke report
-pytest -m es        # real Elasticsearch node + test database: index lifecycle, bulk indexing, analyzer, tie-breaks, _explain, outbox worker
+pytest -m es        # real Elasticsearch node + test database: index lifecycle, bulk indexing, analyzer, tie-breaks, _explain, outbox worker, hybrid end to end
 ```
 
 The tests build their PDFs in memory with PyMuPDF, so the repo has no binary fixtures. Database tests truncate every table before each test, so they refuse to run unless `TEST_DATABASE_URL` names a database ending in `_test`; they skip (with the reason) when it is unset or unreachable. Elasticsearch tests delete and recreate the index named by `TEST_ELASTICSEARCH_INDEX` (default `credence_chunks_test`) and refuse any name that does not end in `_test`.
@@ -276,7 +276,7 @@ This is an **exact** scan: with no vector index Postgres computes the distance f
 
 Response: `query`, `query_token_count`, `model`, `top_k`, `document_ids`, a `corpus` block (`compatible_documents` embedded by the loaded model, `incompatible_documents` embedded by another model and never compared, `candidate_chunks`), and `results`, each with `rank`, `score`, persistent `chunk_id` / `document_id`, `index`, `text`, `token_count`, `page_start` / `page_end`, `heuristic_headings`, `segments` and `document` (`filename`, `sha256`, `created_at`).
 
-**No similarity threshold is applied.** An irrelevant query still returns `top_k` hits; on the synthetic corpus their top scores were 0.41–0.57 against 0.68–0.89 for relevant hits, but that gap is an observation, not a guarantee. The threshold will be calibrated with the evaluation data below. Use the `corpus` block to tell "nothing stored" / "stored by another model" / "filtered out" apart from "stored but dissimilar".
+`score` is the cosine similarity, which lies in **[-1, 1]** (not [0, 1]); natural text scores above 0 in practice, but the lower bound is not 0. **No similarity threshold is applied.** An irrelevant query still returns `top_k` hits; on the synthetic corpus their top scores were 0.41–0.57 against 0.68–0.89 for relevant hits, but that gap is an observation, not a guarantee. The threshold will be calibrated with the evaluation data below. Use the `corpus` block to tell "nothing stored" / "stored by another model" / "filtered out" apart from "stored but dissimilar".
 
 Errors: `422 empty_query` / `query_too_long` / `unknown_document_ids` / validation; `503 inference_queue_*` or `database_unavailable`.
 
@@ -310,6 +310,22 @@ The script streams chunks from PostgreSQL through a server-side cursor in batche
 
 Errors: `422 empty_query` / `unknown_document_ids` / validation; `503 keyword_search_unavailable` (not configured, or the node is unreachable / timed out), `503 keyword_index_missing` (run the script), `503 database_unavailable`; any other Elasticsearch failure is `500 keyword_search_error` with the detail kept server-side.
 
+### `POST /retrieval/hybrid` (Reciprocal Rank Fusion)
+
+```json
+{"query": "late payment charges", "top_k": 5, "document_ids": null, "candidate_depth": 20, "rrf_k": 60, "allow_degraded": true}
+```
+
+Runs the semantic search and the keyword search **concurrently** (same request shape as the two endpoints above: `top_k` 1–50, optional `document_ids`, `[]` rejected, unknown ids → 422, the semantic token budget still applies) and fuses the two ranked lists by **rank, never by score**: cosine similarity in [-1, 1] and unbounded BM25 are not on a common scale, so each chunk gets `Σ 1/(rrf_k + rank)` over the strategies that returned it (`app/fusion.py`, pure). With k = 60 a chunk ranked 1 by both scores 2/61 ≈ 0.0328, one ranked 1 by a single strategy 1/61 ≈ 0.0164 and one ranked 20 by both 2/80 = 0.0250: agreement between strategies outweighs a lone top rank. The fused order is total and deterministic: fused score, then number of contributing strategies, then best single rank, then `(document_id, chunk_index)`.
+
+**`candidate_depth` versus `top_k`.** Each strategy is asked for its `candidate_depth` best chunks (1–100, default 20); the fused list holds at most the union of the two candidate sets and `top_k` is a slice of it. `top_k` never fetches deeper: `top_k = 50` with `candidate_depth = 10` returns at most 20 chunks. The `fusion` block reports the actual counts (`fused_candidates`, `both_strategies`), and `strategies.semantic.candidates` / `strategies.keyword.candidates` the real per-strategy list lengths.
+
+**Rank-handling policy.** Within one strategy a chunk contributes at most once (a repeated id keeps its first position). Keyword ids that no longer exist in PostgreSQL (stale: indexed but deleted) are removed **before** ranks are assigned, so a stale id at keyword position 1 does not push every live candidate down a rank; they are counted in `strategies.keyword.stale_hits_dropped`. Ranks are therefore 1-based and compact over the surviving candidates, the same renumbering `/retrieval/keyword` applies. The keyword candidates are additionally filtered by the loaded model's `model_fingerprint` term so both strategies draw from the same documents; this does **not** guarantee identical corpus membership (a document can be stored but not yet indexed, or indexed and since deleted), which is why the keyword `corpus` block (`stored_chunks`, `indexed_chunks`, `index_total_chunks`, `matching_hits`, `stale_hits_dropped`) and the semantic `corpus` block are both carried in the response.
+
+Response: `query`, `top_k`, `document_ids`, `model`, `fusion` (`method: "rrf"`, `k`, `candidate_depth`, `fused_candidates`, `both_strategies`, `model_fingerprint_filter`), `degraded`, `strategies` (`semantic`: status, `requested_depth`, `candidates`, `latency_ms`, `query_token_count`, `corpus`; `keyword`: `status` ok | not_configured | unavailable | index_missing, `requested_depth`, `candidates`, `stale_hits_dropped`, `latency_ms`, `corpus`, `index`, `error_code`, `error_message`) and `results`: the semantic hit fields plus the fused `score` and `contributions`, a map `{"semantic": {rank, score, rrf} | null, "keyword": {...} | null}` so every fused position can be explained from the two single-strategy lists.
+
+**Degraded behaviour.** Only the *expected* Elasticsearch availability failures degrade: not configured, node unreachable / timed out, index missing. With `allow_degraded: true` (default) the response is `200` with `degraded: true`, `strategies.keyword.status` naming the cause plus the error code and message, and the results fused from the semantic list alone (scores `1/(k+rank)`, keyword contributions `null`). With `allow_degraded: false` the same failure is the usual `503` (the evaluation runner uses this so a benchmark can never silently measure semantic-only). Any other error (a 400 from Elasticsearch, a bug in the client wrapper, a semantic failure) is never degraded and surfaces as it would on the single-strategy endpoints. Flow: one short read transaction validates `document_ids` and counts both corpora; then, with no connection held, the embedding (through the inference gate) + SQL search and the Elasticsearch search + counts run concurrently; keyword-only ids are hydrated from PostgreSQL in one more short read.
+
 ### Index synchronization (transactional outbox)
 
 Elasticsearch is a derived index; **PostgreSQL remains the source of truth**. Writing to both from the ingest handler (a "dual write") would leave a stored but unindexed document whenever Elasticsearch is down or the process dies between the two writes, with nothing recording that it happened. Instead the ingest transaction inserts a row into `index_outbox` ("index this document") right after the chunks, so the document, its chunks and its indexing request commit together or not at all. A separate process turns the rows into bulk requests:
@@ -333,7 +349,7 @@ python -m app.outbox backfill --all    # every document without an open event: r
 
 ### Retrieval Playground (`/playground`)
 
-A disposable, local-only developer page (plain HTML/CSS/JS in `app/static/playground/`, served by `app/playground.py`, hidden from the OpenAPI schema) for exploring search results without reading raw JSON. **Access**: every path under `/playground` answers 404 unless the TCP peer is the loopback interface (`LoopbackOnly` middleware; verified from a LAN address). Hiding from OpenAPI is not access control. Do not expose the service through a reverse proxy, which would make every client look local. **Rendering**: all API data (chunk text, headings, filenames, metadata) is inserted with `textContent`, never as HTML; verified with a PDF containing `<script>` and `onerror` payloads, and enforced by a test that forbids HTML-interpreting sinks in the script. It only calls the public endpoints: `GET /embeddings/model`, `GET /documents`, `POST /retrieval/search`, `POST /retrieval/keyword`, plus `GET /playground/eval-queries`, which serves `data/synthetic/eval/queries.json` as presets. Tick the **strategies** to compare (semantic cosine, keyword BM25): each selected one is sent the same request concurrently and gets its own column with its own diagnostics and latency, and the "expected vs actual" table shows the rank and score per strategy; a strategy that fails (for example `503 keyword_search_unavailable`) shows its error in its column without hiding the other. Pick a labelled query to see its expected sections next to the actual hits; set Top-K and an optional document filter; the **similarity threshold slider is applied in the browser only, to cosine scores only** (rejected chunks stay visible but muted, no request is made and the API has no threshold); BM25 scores are unbounded, so their bar is relative to the column's best score. Each card shows rank, score bar, full chunk text, headings, pages, token count, chunk id, source segments and raw JSON.
+A disposable, local-only developer page (plain HTML/CSS/JS in `app/static/playground/`, served by `app/playground.py`, hidden from the OpenAPI schema) for exploring search results without reading raw JSON. **Access**: every path under `/playground` answers 404 unless the TCP peer is the loopback interface (`LoopbackOnly` middleware; verified from a LAN address). Hiding from OpenAPI is not access control. Do not expose the service through a reverse proxy, which would make every client look local. **Rendering**: all API data (chunk text, headings, filenames, metadata) is inserted with `textContent`, never as HTML; verified with a PDF containing `<script>` and `onerror` payloads, and enforced by a test that forbids HTML-interpreting sinks in the script. It only calls the public endpoints: `GET /embeddings/model`, `GET /documents`, `POST /retrieval/search`, `POST /retrieval/keyword`, `POST /retrieval/hybrid`, plus `GET /playground/eval-queries`, which serves `data/synthetic/eval/queries.json` as presets. Tick the **strategies** to compare (semantic cosine, keyword BM25, hybrid RRF): each selected one is sent the same request concurrently and gets its own column with its own diagnostics and latency, and the "expected vs actual" table shows the rank and score per strategy; a strategy that fails (for example `503 keyword_search_unavailable`) shows its error in its column without hiding the others. The hybrid column takes its own candidate depth and RRF k inputs, shows the fused/both-strategies candidate counts, the degraded status and the index-sync numbers, and every card carries the per-strategy contribution pills (rank, score, RRF term). Pick a labelled query to see its expected sections next to the actual hits; set Top-K and an optional document filter; the **similarity threshold slider is applied in the browser only, to cosine scores only** (which lie in [-1, 1]; rejected chunks stay visible but muted, no request is made and the API has no threshold); BM25 and RRF scores are not comparable to cosine, so their bars are relative to the column's best score. Each card shows rank, score bar, full chunk text, headings, pages, token count, chunk id, source segments and raw JSON.
 
 ### Synthetic corpus and labelled queries
 
@@ -362,11 +378,12 @@ python scripts/compare_retrieval.py baseline-2026-12-09 title-merge-2026-12-09
 
 compares two runs: it **refuses** unless corpus hash, queries hash, model fingerprint and the evaluation configuration (K values, top_k, threshold grid, intended chunking) are identical, so only the code commit, the chunking algorithm and the retrieval strategy may differ. It writes `comparison-vs-<before>.{json,md}` into the later run's folder: metric deltas per query type, latency deltas, chunk counts per document, title-only chunks among the hits, a per-query table (first relevant rank, section recall@5, chunk precision@5, top-1 score, verdict improved / regressed / mixed / unchanged) and the failure sets (fixed, new, persisting).
 
-#### Benchmarking both strategies
+#### Benchmarking all strategies
 
 ```bash
 python scripts/index_chunks.py --recreate --only-corpus                 # clean, corpus-only index
 python scripts/evaluate_retrieval.py --label NAME --strategies semantic,keyword
+python scripts/evaluate_retrieval.py --label NAME --strategies semantic,keyword,hybrid --hybrid-depths 10,20,50
 python scripts/compare_retrieval.py NAME NAME --before-strategy semantic --after-strategy keyword   # (also written by the runner)
 python scripts/compare_retrieval.py OLD NEW --strategy keyword          # keyword vs keyword across commits
 ```
@@ -374,6 +391,8 @@ python scripts/compare_retrieval.py OLD NEW --strategy keyword          # keywor
 With `--strategies semantic,keyword` the runner sends every labelled query to both endpoints with the same `document_ids`. Before the keyword pass it talks to Elasticsearch directly and **proves the benchmark is isolated**: the index the server searches must hold exactly the corpus chunk ids (exact set equality with the ids read back through `GET /documents/{id}`, not just an equal count) and carry the code's mapping fingerprint, because any other indexed chunk would change BM25's corpus statistics even when the document filter keeps it out of the results. Every keyword response is then checked for `stored_chunks == indexed_chunks == index_total_chunks` and `stale_hits_dropped == 0`. The Elasticsearch version, Lucene version, index settings, full mapping, analyzer, query fields and both fingerprints go into `provenance.elasticsearch`.
 
 Layout of a two-strategy `results.json`: the semantic results keep the top-level keys of every earlier report (so old reports still compare), the keyword results are nested under `"keyword"` with the same keys, and `run.strategies` lists what ran. The runner also writes `report-keyword.md` and `strategies-semantic-vs-keyword.{json,md}` (ranks and label metrics are comparable across strategies; scores are not). BM25 scores are unbounded, so no threshold analysis is computed for the keyword strategy. `benchmarks/retrieval/keyword-2026-12-10/` is the first such run: on the 32 in-corpus queries keyword BM25 scored Hit Rate@1 0.812 vs 0.938, Section Recall@5 0.891 vs 0.969 and MRR@10 0.855 vs 0.958 against the semantic search; it fixed the two multi-section failures q25 and q27 (exact section vocabulary in the question) and lost on three of six paraphrases, one direct query and two hard negatives (no shared stem, or a shared stem in the wrong section).
+
+**Hybrid depth sweep.** `hybrid` adds one block per `--hybrid-depths` value, named `hybrid_d<N>`, each sent with `candidate_depth = N`, `rrf_k = 60` and `allow_degraded: false` (a degraded answer aborts the run instead of measuring semantic-only); the runner also asserts that the server echoed exactly the requested fusion config, so a sweep can never silently fetch deeper than asked. `top_k` is 50 for every request, so a hybrid list holds at most the union of the two candidate sets and metrics at K beyond that length see a shorter list, never a deeper fetch; the actual candidate counts per strategy are recorded per query and summarized as `fusion.mean_candidates`. Besides the per-block `report-hybrid_d<N>.md` and `strategies-semantic-vs-hybrid_d<N>.{json,md}`, the runner writes `strategies-sweep.md`: one table of all strategies and depths (fusion config, mean candidates, Hit@1, Recall@5, Precision@5, Recall@10, MRR@10, median/p95 latency, failures) and the first relevant rank per in-corpus query, with the focus queries (q25, q27, q28 and the paraphrases keyword regressed) marked. `benchmarks/retrieval/hybrid-2026-12-11/` is the first such run; see its `strategies-sweep.md` for the numbers.
 
 ## Embeddings (library)
 
@@ -437,14 +456,15 @@ app/
   inference.py   InferenceGate: one forward pass at a time, bounded waiting line, timeout
   db.py          DATABASE_URL/.env loading, connection pool, startup schema check, `python -m app.db migrate`
   repository.py  plain-SQL reads/writes for documents and chunks (document + chunks + outbox event in one transaction); exact cosine search; hydration + index rows
-  keyword_index.py  Elasticsearch index definition + fingerprint, Query DSL, client lifecycle and error translation (BM25 keyword search)
+  keyword_index.py  Elasticsearch index definition + fingerprint, Query DSL (document and model-fingerprint filters), client lifecycle and error translation (BM25 keyword search)
+  fusion.py      Reciprocal Rank Fusion: per-strategy dedupe + stale drop before ranking, 1/(k+rank) sums, total deterministic ordering (pure)
   indexing.py    shared Elasticsearch indexing: ensure_index (fingerprint check, credence_ prefix guard), bulk actions, bulk_index
   outbox.py      index_outbox SQL (enqueue, claim with SKIP LOCKED + claim token, token-guarded outcomes, backfill, retry, counts) + retry policy (pure)
   outbox_worker.py  the polling worker (load rows -> bulk with no connection held -> record outcome) and `python -m app.outbox run|status|retry|backfill`
   schemas.py     Pydantic request/response models
-  api.py         /documents/{extract,chunk,embed,ingest}, GET /documents[/{id}], /embeddings/{query,model}, /retrieval/{search,keyword}
+  api.py         /documents/{extract,chunk,embed,ingest}, GET /documents[/{id}], /embeddings/{query,model}, /retrieval/{search,keyword,hybrid}
   playground.py  /playground developer page (static HTML/CSS/JS in app/static/playground/, hidden from the schema)
-  retrieval_eval.py  pure evaluation metrics (matching, Hit/Recall/Precision/MRR@K, threshold views, latency, report)
+  retrieval_eval.py  pure evaluation metrics (matching, Hit/Recall/Precision/MRR@K, threshold views, latency, report, strategy blocks incl. hybrid_d<N>, sweep table)
   main.py        app factory (lifespan loads the model once, opens the pool) + `app` entrypoint
 db/migrations/   numbered SQL migrations (0001_initial, 0002_chunker_version, 0003_index_outbox)
 docker-compose.yml, docker/initdb/   local pgvector/pgvector:pg17 on 127.0.0.1:5432 (creates credence + credence_test) and elasticsearch:9.6.0 on 127.0.0.1:9201
@@ -460,6 +480,9 @@ tests/
   test_keyword_search.py       index definition, Query DSL, error translation, optional wiring (offline, fake client)
   test_keyword_search_db.py    /retrieval/keyword on the test database with a fake Elasticsearch client: order, stale ids, counts, errors (pytest -m db)
   test_keyword_index_es.py     real node: strict mapping + fingerprint, idempotent bulk, stale ids, bulk failure, analyzer, ties, _explain (pytest -m es)
+  test_fusion.py               RRF arithmetic, agreement vs lone top rank, dedupe + stale drop before ranking, total ordering (offline)
+  test_hybrid_db.py            /retrieval/hybrid on the test database with a fake Elasticsearch client: fused order from the two lists, contributions, stale ids, depth vs top_k, degraded vs never-degraded errors, contracts (pytest -m db)
+  test_hybrid_es.py            /retrieval/hybrid end to end against the real node: a chunk found by both strategies carries both contributions (pytest -m es)
   test_outbox.py               retry policy: backoff bounds + jitter, failure classification, bounded attempts, startup wait (offline)
   test_outbox_db.py            event in the ingest transaction + rollback, SKIP LOCKED claims, leases, claim-token guards, crash-loop bound, backfill, retry conflicts, unreachable node, degraded API (pytest -m db)
   test_outbox_es.py            ingest -> worker -> keyword hit; partial rejection; crashed worker recovered after the lease; lost mark-done; deleted index recreated strict; backfill (pytest -m es)
@@ -482,9 +505,9 @@ scripts/
   benchmark_embedding.py  measured load time, memory and latency
   demo_similarity.py      query vs relevant/unrelated passage scores
   synthetic_corpus.py     build (deterministic PDFs) and ingest (idempotent) the synthetic corpus
-  evaluate_retrieval.py   reproducible retrieval evaluation over HTTP, one or both strategies -> benchmarks/retrieval/<label>/
+  evaluate_retrieval.py   reproducible retrieval evaluation over HTTP, semantic / keyword / hybrid (--hybrid-depths sweep) -> benchmarks/retrieval/<label>/
   compare_retrieval.py    delta report between two runs (or two strategies of one run); refuses non-comparable runs
   index_chunks.py         manual bulk (re)indexing of stored chunks into Elasticsearch (--only-corpus, --recreate); the outbox worker does this per document
-benchmarks/retrieval/     committed evaluation baselines (results.json + report.md, keyword reports and strategy comparisons)
+benchmarks/retrieval/     committed evaluation baselines (results.json + report.md, keyword/hybrid reports, strategy comparisons, strategies-sweep.md)
 benchmarks/               benchmark results from this machine
 ```
