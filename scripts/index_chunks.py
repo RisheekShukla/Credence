@@ -32,95 +32,34 @@ from __future__ import annotations
 
 import argparse
 import sys
-import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from app import config  # noqa: E402
+from app.indexing import actions, bulk_index, ensure_index  # noqa: E402,F401  (ensure_index/actions re-exported for the tests)
 from app.keyword_index import (  # noqa: E402
     MAPPING_FINGERPRINT,
     KeywordIndexConfigError,
-    check_index_name,
     elasticsearch_index,
     elasticsearch_url,
-    index_body,
-    stored_mapping_fingerprint,
 )
-from app.repository import IndexRow, all_chunk_ids, iter_index_rows  # noqa: E402
-
-
-def ensure_index(client, index: str, recreate: bool) -> str:
-    """Create the index from the code's definition, or verify an existing one
-    carries the same mapping fingerprint. Returns 'created' / 'kept' / 'recreated'."""
-    check_index_name(index)  # this script only ever creates, fills or deletes credence_* indices
-    exists = client.indices.exists(index=index)
-    if exists and recreate:
-        client.indices.delete(index=index)
-        exists = False
-        outcome = "recreated"
-    else:
-        outcome = "kept" if exists else "created"
-    if exists:
-        stored = stored_mapping_fingerprint(dict(client.indices.get_mapping(index=index)), index)
-        if stored != MAPPING_FINGERPRINT:
-            raise KeywordIndexConfigError(
-                f"index {index!r} was created from another mapping (stored fingerprint {stored}, code {MAPPING_FINGERPRINT[:12]}...); "
-                "re-run with --recreate to rebuild it"
-            )
-        return outcome
-    body = index_body()
-    client.indices.create(index=index, settings=body["settings"], mappings=body["mappings"])
-    return outcome
-
-
-def actions(rows: Iterable[IndexRow], index: str, indexed_at: str) -> Iterable[dict[str, Any]]:
-    for r in rows:
-        yield {
-            "_op_type": "index",  # index = create or overwrite; the _id makes it idempotent
-            "_index": index,
-            "_id": str(r.chunk_id),
-            "_source": {
-                "chunk_id": str(r.chunk_id),
-                "document_id": str(r.document_id),
-                "chunk_index": r.chunk_index,
-                "text": r.text,
-                "headings": r.headings,
-                "heading_path": " › ".join(r.headings),
-                "filename": r.filename,
-                "sha256": r.sha256,
-                "chunker_version": r.chunker_version,
-                "model_fingerprint": r.model_fingerprint,
-                "token_count": r.token_count,
-                "page_start": r.page_start,
-                "page_end": r.page_end,
-                "indexed_at": indexed_at,
-            },
-        }
+from app.repository import all_chunk_ids, iter_index_rows  # noqa: E402
 
 
 def index_chunks(conn, client, index: str, sha256s: list[str] | None, batch_size: int) -> dict[str, Any]:
     """Stream rows from PostgreSQL through the bulk helper. Returns counts and
-    the per-item failures; never raises on an individual rejected document."""
-    from elasticsearch import helpers
-
+    the per-item failures; never raises on an individual rejected document.
+    (The outbox worker uses the same `bulk_index`, one document at a time and
+    with no connection held; this script streams the whole table on purpose.)"""
     indexed_at = datetime.now(timezone.utc).isoformat()
-    counts = {"created": 0, "updated": 0, "failed": 0}
-    failures: list[dict[str, Any]] = []
     with conn.transaction():  # the server-side cursor lives inside a transaction
         rows = iter_index_rows(conn, sha256s, batch_size)
-        for ok, item in helpers.streaming_bulk(client, actions(rows, index, indexed_at), chunk_size=batch_size, raise_on_error=False):
-            op = item["index"]
-            if ok:
-                counts[op["result"]] = counts.get(op["result"], 0) + 1
-            else:
-                counts["failed"] += 1
-                failures.append({"id": op.get("_id"), "status": op.get("status"), "error": op.get("error")})
-    client.indices.refresh(index=index)  # make the writes searchable now, not after the 1 s refresh interval
-    return {"counts": counts, "failures": failures}
+        result = bulk_index(client, index, actions(rows, index, indexed_at), batch_size)
+    return {"counts": result.counts, "failures": result.failures}
 
 
 def stale_ids(conn, client, index: str, sha256s: list[str] | None) -> tuple[set[str], set[str]]:

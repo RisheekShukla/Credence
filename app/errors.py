@@ -111,7 +111,7 @@ async def _handle_keyword_search_error(_: Request, exc: Exception) -> JSONRespon
     status = getattr(exc, "status_code", 500)
     code = getattr(exc, "code", "keyword_search_error")
     if status == 503:
-        message = "Keyword search unavailable." if code == "keyword_search_unavailable" else "Keyword index missing; index the chunks first."
+        message = "Keyword search unavailable." if code == "keyword_search_unavailable" else "Keyword index missing; start the outbox worker and run backfill."
         if "not configured" in getattr(exc, "message", ""):
             message = "Keyword search is not configured (ELASTICSEARCH_URL unset)."
         return JSONResponse(status_code=503, content=error_payload(code, message), headers={"Retry-After": "1"})

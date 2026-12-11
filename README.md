@@ -2,7 +2,7 @@
 
 The ingestion half of Credence, an intelligent loan-processing assistant (a learning project on fictional lending policies and synthetic documents). A FastAPI service that extracts text from PDFs with PyMuPDF, chunks it with full source traceability (by characters or by embedding-model tokens), embeds the chunks with a local BAAI/bge-small-en-v1.5 model and stores documents, chunks and vectors in PostgreSQL + pgvector.
 
-Milestones so far: 1 upload validation and extraction; 2 structure-aware chunking; 3A local embedding model; 3B token-aware chunking; 3C embedding endpoints with a one-at-a-time inference gate; 4 PostgreSQL + pgvector persistence with persistent document/chunk IDs and exact-duplicate detection; 5 exact cosine retrieval with a synthetic evaluation corpus; 6–7 evaluation runner, baselines and the chunker v2 fix; 8 standalone Elasticsearch BM25 keyword retrieval, benchmarked side by side with the semantic search. No OCR, ANN index, hybrid search, reranking or LLM calls yet.
+Milestones so far: 1 upload validation and extraction; 2 structure-aware chunking; 3A local embedding model; 3B token-aware chunking; 3C embedding endpoints with a one-at-a-time inference gate; 4 PostgreSQL + pgvector persistence with persistent document/chunk IDs and exact-duplicate detection; 5 exact cosine retrieval with a synthetic evaluation corpus; 6–7 evaluation runner, baselines and the chunker v2 fix; 8 standalone Elasticsearch BM25 keyword retrieval, benchmarked side by side with the semantic search; 9 PostgreSQL → Elasticsearch synchronization through a transactional outbox and a polling worker. No OCR, ANN index, hybrid search, reranking or LLM calls yet.
 
 ## Setup
 
@@ -35,10 +35,11 @@ python -m app.db migrate        # applies db/migrations/*.sql not yet applied
 
 ```bash
 docker compose up -d es                              # elasticsearch:9.6.0, 127.0.0.1:9201, 512 MB heap, 1 GB limit, own volume
-python scripts/index_chunks.py                       # create the credence_chunks index and bulk-index every stored chunk
+python -m app.outbox backfill                        # enqueue every stored document for indexing (once, after upgrading)
+python -m app.outbox run                             # the indexing worker: polls the outbox, bulk-indexes into credence_chunks
 ```
 
-The `es` service is a second, independent single-node cluster (security off, loopback-bound, synthetic data only): it shares nothing with a learning container on 9200. Allow about 1 GB of Docker memory for it. The app reads `ELASTICSEARCH_URL` and `ELASTICSEARCH_INDEX` (environment, then `.env`). **Elasticsearch is optional**: with `ELASTICSEARCH_URL` unset the service starts normally and `POST /retrieval/keyword` answers `503 keyword_search_unavailable`; when it is set but the node is unreachable, startup fails fast like it does for the database.
+The `es` service is a second, independent single-node cluster (security off, loopback-bound, synthetic data only): it shares nothing with a learning container on 9200. Allow about 1 GB of Docker memory for it. The app reads `ELASTICSEARCH_URL` and `ELASTICSEARCH_INDEX` (environment, then `.env`). **Elasticsearch is optional and never blocks startup**: with `ELASTICSEARCH_URL` unset, or set but unreachable, the service starts (a warning is logged in the second case) and `POST /retrieval/keyword` answers `503 keyword_search_unavailable` per request until the node answers; semantic search and ingestion are unaffected. Ingesting never talks to Elasticsearch: every ingest writes an outbox row in its own transaction, and the worker indexes it (see [Index synchronization](#index-synchronization-transactional-outbox)).
 
 ## Run
 
@@ -59,9 +60,9 @@ curl -F "file=@sample.pdf;type=application/pdf" http://127.0.0.1:8000/documents/
 ```bash
 pytest              # offline: no model download, no database, torch is never imported
 pytest -m model     # real-model tests for BAAI/bge-small-en-v1.5 (downloads ~134 MB the first time)
-pytest -m db        # persistence + retrieval tests against credence_test (needs docker compose up -d and TEST_DATABASE_URL)
+pytest -m db        # persistence + retrieval + outbox tests against credence_test (needs docker compose up -d and TEST_DATABASE_URL)
 pytest -m model_db -s   # real model + test database: ingests the synthetic corpus, prints the retrieval smoke report
-pytest -m es        # real Elasticsearch node + test database: index lifecycle, bulk indexing, analyzer, tie-breaks, _explain
+pytest -m es        # real Elasticsearch node + test database: index lifecycle, bulk indexing, analyzer, tie-breaks, _explain, outbox worker
 ```
 
 The tests build their PDFs in memory with PyMuPDF, so the repo has no binary fixtures. Database tests truncate every table before each test, so they refuse to run unless `TEST_DATABASE_URL` names a database ending in `_test`; they skip (with the reason) when it is unset or unreachable. Elasticsearch tests delete and recreate the index named by `TEST_ELASTICSEARCH_INDEX` (default `credence_chunks_test`) and refuse any name that does not end in `_test`.
@@ -216,10 +217,11 @@ Model identity (name, source, verified revision, fingerprint, dimension, limits,
 
 ### `POST /documents/ingest`
 
-Same upload and `target_tokens` / `max_tokens` / `overlap_tokens` parameters as `/documents/embed`. Runs the identical extract → token-chunk → embed pipeline, then stores the document and all of its chunks (text, token count, pages, segments, headings, 384-float vector) in **one transaction**. The response is the stored document without vectors:
+Same upload and `target_tokens` / `max_tokens` / `overlap_tokens` parameters as `/documents/embed`. Runs the identical extract → token-chunk → embed pipeline, then stores the document, all of its chunks (text, token count, pages, segments, headings, 384-float vector) and one **outbox event** asking for the document to be keyword-indexed, in **one transaction**. The response is the stored document without vectors, plus the event:
 
 ```json
-{"document_id": "160731ac-…", "created": true, "note": null, "sha256": "cb9b44af…", "filename": "lending_policy.pdf",
+{"document_id": "160731ac-…", "created": true, "note": null, "indexing": {"event_id": 12, "status": "pending", "attempts": 0},
+ "sha256": "cb9b44af…", "filename": "lending_policy.pdf",
  "byte_size": 2759, "page_count": 2, "chunk_count": 3,
  "config": {"target_tokens": 400, "max_tokens": 480, "overlap_tokens": 50}, "chunker_version": "2",
  "model": {"name": "BAAI/bge-small-en-v1.5", "revision": "5c38ec7c…", "fingerprint": "e854dc44…", "dimension": 384},
@@ -236,7 +238,7 @@ List stored documents newest first (`limit` ≤ 200, `offset`), or one document 
 
 ### Schema (`db/migrations/`)
 
-`documents(id UUID, sha256 UNIQUE, filename, byte_size, page_count, chunk_count, chunking JSONB, chunker_version TEXT, skipped_pages JSONB, ocr_flagged_pages INTEGER[], model_name, model_revision, model_fingerprint, embedding_dimension, created_at)` and `document_chunks(id UUID, document_id → documents ON DELETE CASCADE, chunk_index, text, token_count, page_start, page_end, segments JSONB, headings JSONB, embedding VECTOR(384), UNIQUE(document_id, chunk_index))`. Model identity is stored per document: all of a document's chunks were embedded in one pass by one model, and later retrieval filters by `model_fingerprint` so vectors from different models are never compared. `chunker_version` (migration `0002`, default `'1'` for rows that predate it) records which chunking algorithm produced the chunks, because the config triple alone cannot tell a stale ingest from a fresh one. No ANN index yet (exact search only); `schema_migrations` records applied versions and the app refuses to start on a version mismatch.
+`documents(id UUID, sha256 UNIQUE, filename, byte_size, page_count, chunk_count, chunking JSONB, chunker_version TEXT, skipped_pages JSONB, ocr_flagged_pages INTEGER[], model_name, model_revision, model_fingerprint, embedding_dimension, created_at)`, `document_chunks(id UUID, document_id → documents ON DELETE CASCADE, chunk_index, text, token_count, page_start, page_end, segments JSONB, headings JSONB, embedding VECTOR(384), UNIQUE(document_id, chunk_index))` and `index_outbox` (migration `0003`, see Index synchronization). Model identity is stored per document: all of a document's chunks were embedded in one pass by one model, and later retrieval filters by `model_fingerprint` so vectors from different models are never compared. `chunker_version` (migration `0002`, default `'1'` for rows that predate it) records which chunking algorithm produced the chunks, because the config triple alone cannot tell a stale ingest from a fresh one. No ANN index yet (exact search only); `schema_migrations` records applied versions and the app refuses to start on a version mismatch.
 
 ### Database errors
 
@@ -307,6 +309,27 @@ python scripts/index_chunks.py --recreate --only-corpus   # delete + recreate th
 The script streams chunks from PostgreSQL through a server-side cursor in batches of 500 and sends them with `helpers.streaming_bulk(raise_on_error=False)`, so one rejected document (for example a field the strict mapping does not know) is printed with its id and reason, the rest still go in, and the exit status is 1. It is **idempotent**: the same `_id` is overwritten (`created 55` the first time, `updated 55` the second), never duplicated. What idempotence does not do: a chunk deleted from PostgreSQL stays in the index. After every run the script compares the ids in the index with the ids in PostgreSQL and reports the stale and missing ones; `--recreate` is the way to a clean index, and it refuses any index whose name does not start with `credence_`, so a learning index on a shared node can never be deleted by a mistyped `ELASTICSEARCH_INDEX`. An existing index whose stored fingerprint differs from the code's is refused without `--recreate`.
 
 Errors: `422 empty_query` / `unknown_document_ids` / validation; `503 keyword_search_unavailable` (not configured, or the node is unreachable / timed out), `503 keyword_index_missing` (run the script), `503 database_unavailable`; any other Elasticsearch failure is `500 keyword_search_error` with the detail kept server-side.
+
+### Index synchronization (transactional outbox)
+
+Elasticsearch is a derived index; **PostgreSQL remains the source of truth**. Writing to both from the ingest handler (a "dual write") would leave a stored but unindexed document whenever Elasticsearch is down or the process dies between the two writes, with nothing recording that it happened. Instead the ingest transaction inserts a row into `index_outbox` ("index this document") right after the chunks, so the document, its chunks and its indexing request commit together or not at all. A separate process turns the rows into bulk requests:
+
+```bash
+python -m app.outbox run               # poll every second; Ctrl-C stops after the current event
+python -m app.outbox run --once        # process what is claimable now, then exit (tests, demos)
+python -m app.outbox status            # counts per status, claimable now, oldest pending, open and failed events
+python -m app.outbox retry 12 13       # failed -> pending with attempts reset (or --all-failed)
+python -m app.outbox backfill          # enqueue stored documents that have no event (rows older than the outbox)
+python -m app.outbox backfill --all    # every document without an open event: repopulate after index_chunks.py --recreate
+```
+
+`index_outbox(id BIGSERIAL, document_id UUID, event_type, status pending|processing|done|failed, attempts, available_at, lease_expires_at, claimed_by, claim_token UUID, last_error, created_at, processed_at)`, one row per document (never per chunk), no foreign key on purpose (history outlives a deleted document, and a future delete event must too), and a partial unique index that allows at most one open event per document. **Claiming** is one short transaction: expired leases that have used up their attempts are marked `failed` first, then `SELECT … WHERE ((pending AND available_at <= now()) OR (processing AND lease_expires_at <= now())) AND attempts < 8 ORDER BY available_at, id LIMIT n FOR UPDATE SKIP LOCKED`, then `UPDATE … SET status='processing', attempts = attempts + 1, claimed_by, claim_token = gen_random_uuid(), lease_expires_at = now() + lease`. Several workers never claim the same row and never wait on each other. A worker that **crashes after claiming** simply lets its lease (5 minutes) run out; any worker then claims the row again, and because the Elasticsearch `_id` is the chunk UUID the second bulk overwrites in place. Attempts are counted at claim time, so a worker that crashes on one event every time cannot loop forever: its eighth lost lease marks the event `failed` with a message naming the last worker.
+
+**Processing one event** holds no connection across the network: (1) borrow a pooled connection, load the document's index rows into memory, return it; (2) check that the index exists (recreate it from the code's definition if someone deleted it, because a bulk into a missing index would let Elasticsearch auto-create it with a guessed, non-strict mapping), then one bulk request (`helpers.streaming_bulk(raise_on_error=False)`, the same code as the script); (3) borrow a connection and record the outcome. Every outcome `UPDATE` carries `WHERE id = … AND claim_token = <this claim's token> AND status = 'processing'`: a worker that lost its lease and comes back late, even the same worker after reclaiming its own event, matches no row and only logs "lease lost". Outcomes: all items accepted → `done`; the node unreachable / timed out, or every rejected item 429/502/503/504 → `pending` again with `available_at = now() + backoff`, where backoff = min(600 s, 5 s × 2^(attempts−1)) with equal jitter (so 5, 10, 20, 40, 80, 160, 320 s before jitter: an outage of about 5–11 minutes is survived); after 8 attempts, or at once for any other 4xx item (a strict-mapping rejection is deterministic, retrying cannot help) → `failed` with the first item errors in `last_error`. If the bulk succeeds but the status change fails, the row stays `processing` until the lease expires and is then indexed again (idempotent) and marked `done`: one redundant bulk, no lost update. A document deleted before its event is processed is marked `done` with a note. `retry` resets failed events to pending with attempts 0, but leaves a failed event alone when its document already has an open event (that newer event will index the document); such ids are reported, the rest of the batch still goes through. The worker starts by waiting for the node (`run`: 1, 2, 4 … 30 s between tries, until Ctrl-C; `run --once`: exits 1 with a message), then creates or verifies the index (never recreating it). The event is written whether or not `ELASTICSEARCH_URL` is set, so ingestion never depends on Elasticsearch.
+
+**Recovery procedures.** Node outage: nothing to do, pending events are retried with backoff and the API keeps answering (keyword search 503). Index deleted or wiped: the worker recreates it empty with the strict mapping on its next event and logs a warning; run `python -m app.outbox backfill --all` to re-enqueue every document (same after `scripts/index_chunks.py --recreate`). Failed events: `python -m app.outbox status` shows them with `last_error`; fix the cause (mapping, node) and `retry <ids>` or `retry --all-failed`. Mapping drift (an index built from another definition): the worker refuses to start; `scripts/index_chunks.py --recreate` then `backfill --all`.
+
+**Deferred, on purpose** (documented limitations): deleting a document in PostgreSQL does not remove its chunks from the index (no delete events yet; `scripts/index_chunks.py` reports them as stale, `--recreate` then `backfill --all` is the clean rebuild); no automatic pruning of stale index documents; `done` and `failed` rows are kept forever (no history cleanup); the worker is a local process rather than a compose service, so nothing is indexed unless it is running; `_refresh` after every event is fine at this scale only. `scripts/index_chunks.py` remains the bulk tool for a clean, corpus-only benchmark index.
 
 ### Retrieval Playground (`/playground`)
 
@@ -413,14 +436,17 @@ app/
   embedding.py   local embedding model: identity, limits, inference, output checks
   inference.py   InferenceGate: one forward pass at a time, bounded waiting line, timeout
   db.py          DATABASE_URL/.env loading, connection pool, startup schema check, `python -m app.db migrate`
-  repository.py  plain-SQL reads/writes for documents and chunks (one transaction per ingest); exact cosine search; hydration + index rows
+  repository.py  plain-SQL reads/writes for documents and chunks (document + chunks + outbox event in one transaction); exact cosine search; hydration + index rows
   keyword_index.py  Elasticsearch index definition + fingerprint, Query DSL, client lifecycle and error translation (BM25 keyword search)
+  indexing.py    shared Elasticsearch indexing: ensure_index (fingerprint check, credence_ prefix guard), bulk actions, bulk_index
+  outbox.py      index_outbox SQL (enqueue, claim with SKIP LOCKED + claim token, token-guarded outcomes, backfill, retry, counts) + retry policy (pure)
+  outbox_worker.py  the polling worker (load rows -> bulk with no connection held -> record outcome) and `python -m app.outbox run|status|retry|backfill`
   schemas.py     Pydantic request/response models
   api.py         /documents/{extract,chunk,embed,ingest}, GET /documents[/{id}], /embeddings/{query,model}, /retrieval/{search,keyword}
   playground.py  /playground developer page (static HTML/CSS/JS in app/static/playground/, hidden from the schema)
   retrieval_eval.py  pure evaluation metrics (matching, Hit/Recall/Precision/MRR@K, threshold views, latency, report)
   main.py        app factory (lifespan loads the model once, opens the pool) + `app` entrypoint
-db/migrations/   numbered SQL migrations (0001_initial.sql)
+db/migrations/   numbered SQL migrations (0001_initial, 0002_chunker_version, 0003_index_outbox)
 docker-compose.yml, docker/initdb/   local pgvector/pgvector:pg17 on 127.0.0.1:5432 (creates credence + credence_test) and elasticsearch:9.6.0 on 127.0.0.1:9201
 .env.example     template for the git-ignored .env (password, DATABASE_URL, TEST_DATABASE_URL, ELASTICSEARCH_URL/INDEX, TEST_ELASTICSEARCH_INDEX)
 tests/
@@ -434,6 +460,9 @@ tests/
   test_keyword_search.py       index definition, Query DSL, error translation, optional wiring (offline, fake client)
   test_keyword_search_db.py    /retrieval/keyword on the test database with a fake Elasticsearch client: order, stale ids, counts, errors (pytest -m db)
   test_keyword_index_es.py     real node: strict mapping + fingerprint, idempotent bulk, stale ids, bulk failure, analyzer, ties, _explain (pytest -m es)
+  test_outbox.py               retry policy: backoff bounds + jitter, failure classification, bounded attempts, startup wait (offline)
+  test_outbox_db.py            event in the ingest transaction + rollback, SKIP LOCKED claims, leases, claim-token guards, crash-loop bound, backfill, retry conflicts, unreachable node, degraded API (pytest -m db)
+  test_outbox_es.py            ingest -> worker -> keyword hit; partial rejection; crashed worker recovered after the lease; lost mark-done; deleted index recreated strict; backfill (pytest -m es)
 data/synthetic/
   corpus/*.txt   fictional eight-part lending policy manual; corpus/pdf/ its deterministic PDF renders
   eval/queries.json  36 labelled retrieval queries (direct, paraphrase, multi-section, hard-negative, out-of-corpus)
@@ -455,7 +484,7 @@ scripts/
   synthetic_corpus.py     build (deterministic PDFs) and ingest (idempotent) the synthetic corpus
   evaluate_retrieval.py   reproducible retrieval evaluation over HTTP, one or both strategies -> benchmarks/retrieval/<label>/
   compare_retrieval.py    delta report between two runs (or two strategies of one run); refuses non-comparable runs
-  index_chunks.py         idempotent bulk indexing of stored chunks into Elasticsearch (--only-corpus, --recreate)
+  index_chunks.py         manual bulk (re)indexing of stored chunks into Elasticsearch (--only-corpus, --recreate); the outbox worker does this per document
 benchmarks/retrieval/     committed evaluation baselines (results.json + report.md, keyword reports and strategy comparisons)
 benchmarks/               benchmark results from this machine
 ```

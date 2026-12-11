@@ -105,7 +105,7 @@ def test_long_queries_are_not_token_limited(keyword_client: TestClient) -> None:
 
 
 @pytest.mark.parametrize("exc,status,code,message", [
-    (api_error(NotFoundError, 404, "index_not_found_exception"), 503, "keyword_index_missing", "Keyword index missing; index the chunks first."),
+    (api_error(NotFoundError, 404, "index_not_found_exception"), 503, "keyword_index_missing", "Keyword index missing; start the outbox worker and run backfill."),
     (EsConnectionError("refused"), 503, "keyword_search_unavailable", "Keyword search unavailable."),
     (api_error(ApiError, 500, "search_phase_execution_exception"), 500, "keyword_search_error", "Internal keyword search error."),
 ])

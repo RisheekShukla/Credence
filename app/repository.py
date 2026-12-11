@@ -19,6 +19,8 @@ from pgvector import Vector
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
+from app.outbox import enqueue
+
 SHA256_CONSTRAINT = "documents_sha256_key"
 
 
@@ -155,8 +157,10 @@ def vector_to_numpy(value: Any) -> np.ndarray | None:
 def insert_document_with_chunks(
     conn: psycopg.Connection, document: NewDocument, chunks: list[NewChunk]
 ) -> DocumentRecord:
-    """One transaction: the document row, then every chunk row. Any failure
-    rolls back everything, so a document never exists without its chunks.
+    """One transaction: the document row, every chunk row, then the outbox
+    event that asks for the document to be indexed in Elasticsearch. Any
+    failure rolls back everything, so a document never exists without its
+    chunks, and never without its indexing request (transactional outbox).
 
     Only a violation of the sha256 UNIQUE constraint is reported as
     `DuplicateDocumentError`; every other database error propagates unchanged.
@@ -190,6 +194,7 @@ def insert_document_with_chunks(
                         for c in chunks
                     ],
                 )
+            enqueue(conn, document_id)  # same transaction: stored  <=>  queued for indexing
     except UniqueViolation as exc:
         if exc.diag.constraint_name == SHA256_CONSTRAINT:
             raise DuplicateDocumentError(document.sha256) from exc
@@ -400,27 +405,42 @@ class IndexRow:
     page_end: int
 
 
+_INDEX_ROWS_SQL = (
+    "SELECT c.id AS chunk_id, c.document_id, c.chunk_index, c.text, c.headings, c.token_count, "
+    "       c.page_start, c.page_end, d.filename, d.sha256, d.chunker_version, d.model_fingerprint "
+    "FROM document_chunks c JOIN documents d ON d.id = c.document_id "
+    "WHERE (%(shas)s::text[] IS NULL OR d.sha256 = ANY(%(shas)s::text[])) "
+    "  AND (%(doc)s::uuid IS NULL OR d.id = %(doc)s::uuid) "
+    "ORDER BY c.document_id, c.chunk_index"
+)
+
+
+def _index_row(r: dict[str, Any]) -> IndexRow:
+    return IndexRow(
+        chunk_id=r["chunk_id"], document_id=r["document_id"], chunk_index=r["chunk_index"], text=r["text"],
+        headings=[h["text"] for h in r["headings"]], filename=r["filename"], sha256=r["sha256"],
+        chunker_version=r["chunker_version"], model_fingerprint=r["model_fingerprint"],
+        token_count=r["token_count"], page_start=r["page_start"], page_end=r["page_end"],
+    )
+
+
 def iter_index_rows(conn: psycopg.Connection, sha256s: Sequence[str] | None = None, batch_size: int = 500):
     """Stream chunks (optionally only those of the documents with these PDF
     hashes) in (document_id, chunk_index) order through a server-side cursor,
     so a large table never has to fit in memory at once."""
-    sql = (
-        "SELECT c.id AS chunk_id, c.document_id, c.chunk_index, c.text, c.headings, c.token_count, "
-        "       c.page_start, c.page_end, d.filename, d.sha256, d.chunker_version, d.model_fingerprint "
-        "FROM document_chunks c JOIN documents d ON d.id = c.document_id "
-        "WHERE (%(shas)s::text[] IS NULL OR d.sha256 = ANY(%(shas)s::text[])) "
-        "ORDER BY c.document_id, c.chunk_index"
-    )
     with conn.cursor(name="index_rows") as cur:  # named cursor = server-side, fetched in batches
         cur.itersize = batch_size
-        cur.execute(sql, {"shas": list(sha256s) if sha256s is not None else None})
+        cur.execute(_INDEX_ROWS_SQL, {"shas": list(sha256s) if sha256s is not None else None, "doc": None})
         for r in cur:
-            yield IndexRow(
-                chunk_id=r["chunk_id"], document_id=r["document_id"], chunk_index=r["chunk_index"], text=r["text"],
-                headings=[h["text"] for h in r["headings"]], filename=r["filename"], sha256=r["sha256"],
-                chunker_version=r["chunker_version"], model_fingerprint=r["model_fingerprint"],
-                token_count=r["token_count"], page_start=r["page_start"], page_end=r["page_end"],
-            )
+            yield _index_row(r)
+
+
+def load_index_rows(conn: psycopg.Connection, document_id: uuid.UUID) -> list[IndexRow]:
+    """Every index row of one document, in memory (a 10 MB PDF yields at most a
+    few hundred chunks). The outbox worker loads these, returns its connection,
+    and only then talks to Elasticsearch."""
+    rows = conn.execute(_INDEX_ROWS_SQL, {"shas": None, "doc": document_id}).fetchall()
+    return [_index_row(r) for r in rows]
 
 
 def all_chunk_ids(conn: psycopg.Connection, sha256s: Sequence[str] | None = None) -> set[uuid.UUID]:

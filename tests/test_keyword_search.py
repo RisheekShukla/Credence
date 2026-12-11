@@ -172,11 +172,19 @@ def test_blank_query_is_rejected_before_any_dependency_is_touched(client: TestCl
     assert client.post("/retrieval/keyword", json={"query": "x", "top_k": 51}).status_code == 422
 
 
-def test_startup_fails_fast_when_elasticsearch_is_set_but_unreachable() -> None:
+def test_startup_is_degraded_not_refused_when_elasticsearch_is_set_but_unreachable() -> None:
+    """Ingestion never needs the node (the outbox worker indexes later), so an
+    outage at startup must not keep the API down: keyword search answers 503
+    per request until the node is back."""
     app = create_app(model_loader=lambda: fake_model(max_tokens=512)[0], database=None, elasticsearch="http://127.0.0.1:9")
-    with pytest.raises(KeywordSearchUnavailableError):
-        with TestClient(app):
-            pass
+    with TestClient(app) as client:
+        ki = app.state.keyword_index
+        assert ki is not None and ki.version is None and "unavailable" in ki.degraded_reason
+        assert client.get("/embeddings/model").status_code == 200  # the API is up
+        with pytest.raises(KeywordSearchUnavailableError):  # what /retrieval/keyword turns into a 503 (see the db suite)
+            ki.search("processing fee", 5, None)
+        with pytest.raises(KeywordSearchUnavailableError):
+            ki.verify()  # still down; a later successful verify() clears degraded_reason
 
 
 def test_elasticsearch_url_is_none_when_unset(monkeypatch) -> None:

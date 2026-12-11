@@ -46,6 +46,7 @@ from app.keyword_index import (
     KeywordIndex,
     KeywordSearchUnavailableError,
 )
+from app.outbox import OutboxEvent, latest_event
 from app.repository import (
     ChunkRecord,
     DocumentRecord,
@@ -77,6 +78,7 @@ from app.schemas import (
     ErrorResponse,
     ExtractionResponse,
     HeadingRefModel,
+    IndexingEventModel,
     InferenceStatsModel,
     IngestResponse,
     KeywordCorpusModel,
@@ -484,9 +486,10 @@ async def ingest_document(
     db, model, gate = _database(request), _embedder(request), _gate(request)
     sha256 = hashlib.sha256(data).hexdigest()
 
-    existing = await run_in_threadpool(_find_existing, db, sha256)
+    existing, event = await run_in_threadpool(_find_existing, db, sha256)
     if existing is not None:  # cheap exit before any extraction or inference
-        return IngestResponse(**_stored_document(existing), created=False, note=_duplicate_note(existing, config, model))
+        return IngestResponse(**_stored_document(existing), created=False, note=_duplicate_note(existing, config, model),
+                              indexing=_indexing(event))
 
     pages, result, embedded = await run_in_threadpool(_extract_chunk_embed, data, config, model, gate)
 
@@ -517,28 +520,36 @@ async def ingest_document(
         )
         for i, chunk in enumerate(result.chunks)
     ]
-    record, created = await run_in_threadpool(_persist, db, new_document, new_chunks)
+    record, created, event = await run_in_threadpool(_persist, db, new_document, new_chunks)
     note = None if created else _duplicate_note(record, config, model)
-    return IngestResponse(**_stored_document(record), created=created, note=note)
+    return IngestResponse(**_stored_document(record), created=created, note=note, indexing=_indexing(event))
 
 
-def _find_existing(db: Database, sha256: str) -> DocumentRecord | None:
+def _indexing(event: OutboxEvent | None) -> IndexingEventModel | None:
+    return None if event is None else IndexingEventModel(event_id=event.id, status=event.status, attempts=event.attempts)
+
+
+def _find_existing(db: Database, sha256: str) -> tuple[DocumentRecord | None, OutboxEvent | None]:
     with db.connection() as conn:
-        return find_document_by_sha(conn, sha256)
+        record = find_document_by_sha(conn, sha256)
+        return record, latest_event(conn, record.id) if record else None
 
 
-def _persist(db: Database, document: NewDocument, chunks: list[NewChunk]) -> tuple[DocumentRecord, bool]:
-    """Worker-thread body: one short write transaction. If a concurrent upload
-    of the same PDF won the race, the UNIQUE(sha256) violation is caught and the
-    winner's row is returned instead (our computation is simply discarded)."""
+def _persist(db: Database, document: NewDocument, chunks: list[NewChunk]) -> tuple[DocumentRecord, bool, OutboxEvent | None]:
+    """Worker-thread body: one short write transaction (document + chunks +
+    outbox event). If a concurrent upload of the same PDF won the race, the
+    UNIQUE(sha256) violation is caught and the winner's row is returned instead
+    (our computation is simply discarded). The event is read back after the
+    commit on the same connection, so the response shows what was stored."""
     with db.connection() as conn:
         try:
-            return insert_document_with_chunks(conn, document, chunks), True
+            record, created = insert_document_with_chunks(conn, document, chunks), True
         except DuplicateDocumentError:
             existing = find_document_by_sha(conn, document.sha256)
             if existing is None:  # pragma: no cover - winner deleted in between
                 raise
-            return existing, False
+            record, created = existing, False
+        return record, created, latest_event(conn, record.id)
 
 
 @router.get("/documents", response_model=DocumentListResponse, responses=_DB_READ_ERROR_RESPONSES)

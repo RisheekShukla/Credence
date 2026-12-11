@@ -182,3 +182,35 @@ KEYWORD_SEARCH_FIELDS: Final[tuple[str, ...]] = ("text", "headings^2")
 
 KEYWORD_INDEX_BATCH_SIZE: Final[int] = 500
 """Chunks per bulk request in scripts/index_chunks.py."""
+
+# --- Index synchronization (Phase 9: transactional outbox, PostgreSQL -> Elasticsearch) ---
+OUTBOX_CLAIM_BATCH: Final[int] = 10
+"""Events one worker claims per poll (one bulk request per event)."""
+
+OUTBOX_LEASE_SECONDS: Final[float] = 300.0
+"""How long a claimed event stays reserved for the worker that claimed it. A
+worker that dies keeps its events `processing` until the lease expires; any
+worker may then claim them again. Re-indexing is idempotent (chunk UUID = ES
+_id), so a lease shorter than one slow bulk costs a duplicate bulk, nothing more."""
+
+OUTBOX_POLL_INTERVAL_SECONDS: Final[float] = 1.0
+"""Sleep between polls when nothing is claimable."""
+
+OUTBOX_MAX_ATTEMPTS: Final[int] = 8
+"""Claims per event before it is marked `failed` (manual retry only)."""
+
+OUTBOX_BACKOFF_BASE_SECONDS: Final[float] = 5.0
+OUTBOX_BACKOFF_CAP_SECONDS: Final[float] = 600.0
+"""Retry delay = min(cap, base * 2^(attempts-1)), then equal jitter in
+[delay/2, delay]: the waits between 8 attempts are 5, 10, 20, 40, 80, 160 and
+320 s before jitter, so an outage of about 5-11 minutes is survived, a longer
+one ends in `failed` (manual retry)."""
+
+OUTBOX_RETRYABLE_HTTP_STATUSES: Final[frozenset[int]] = frozenset({429, 502, 503, 504})
+"""Bulk item statuses worth retrying (back-pressure, node trouble). Any other
+4xx is a deterministic rejection (strict mapping, bad value): retrying cannot
+help, so the event fails at once with the item errors kept."""
+
+OUTBOX_STARTUP_MAX_WAIT_SECONDS: Final[float] = 30.0
+"""`python -m app.outbox run` waits for an unreachable node at startup with
+1, 2, 4 ... s between tries, capped here; `run --once` exits 1 instead."""
