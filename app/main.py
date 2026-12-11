@@ -23,6 +23,7 @@ from app.errors import register_exception_handlers
 from app.inference import InferenceGate
 from app.keyword_index import KeywordIndex, elasticsearch_index, elasticsearch_url
 from app.limits import BodySizeLimitMiddleware
+from app.reranker import RerankerModel
 
 FROM_ENV = object()
 """Sentinel: read DATABASE_URL / ELASTICSEARCH_URL at startup (the normal case)."""
@@ -33,9 +34,15 @@ def create_app(
     inference_gate: InferenceGate | None = None,
     database: str | None | object = FROM_ENV,
     elasticsearch: str | None | KeywordIndex | object = FROM_ENV,
+    reranker_loader: Callable[[], RerankerModel | None] = RerankerModel.load_if_enabled,
 ) -> FastAPI:
     """`model_loader` runs once at startup (lifespan). It is a parameter so tests
     can supply an in-memory fake instead of loading torch and the real model.
+
+    `reranker_loader` likewise returns the cross-encoder, or None for a service
+    without reranking (the default reads RERANKER_ENABLED; POST /retrieval/rerank
+    then answers 503 reranker_unavailable). Like the embedder it is loaded at
+    startup and fails fast; tests pass a fake or `lambda: None`.
 
     `database`: a connection URL, or FROM_ENV (default) to read DATABASE_URL at
     startup and fail fast when it is missing or unreachable. Tests of the
@@ -54,6 +61,7 @@ def create_app(
         # is unreachable / unmigrated, the exception propagates and the server
         # does not start. A half-working service would hide a misconfiguration.
         app.state.embedder = model_loader()
+        app.state.reranker = reranker_loader()  # None = reranking disabled; the gate below is shared by both models
         app.state.gate = inference_gate or InferenceGate(
             INFERENCE_MAX_WAITING, INFERENCE_WAIT_TIMEOUT_SECONDS
         )

@@ -5,9 +5,11 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from app.config import RERANKER_ENABLED_ENV
 from app.db import apply_migrations, database_name, load_dotenv
 from app.main import create_app
 from tests.fake_embedding import fake_model
+from tests.fake_reranker import fake_reranker
 
 TEST_DATABASE_URL_ENV = "TEST_DATABASE_URL"
 LOOPBACK_CLIENT = ("127.0.0.1", 50000)
@@ -15,12 +17,22 @@ LOOPBACK_CLIENT = ("127.0.0.1", 50000)
 answers loopback peers, so the fixtures present as 127.0.0.1."""
 
 
+def pytest_configure(config) -> None:
+    # The app's default reranker loader reads RERANKER_ENABLED and would load the
+    # real cross-encoder (torch, ~220 MB) in every test that builds an app without
+    # naming a reranker_loader. Tests that want the real reranker pass
+    # RerankerModel.load explicitly; tests of the endpoint pass a fake.
+    os.environ[RERANKER_ENABLED_ENV] = "false"
+
+
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    """App with an in-memory fake embedding model and no database: offline, no
-    torch. The fake has the real model's 512-token limit so default chunking
-    configs are valid, but an 8-dimensional output and a ~40-word vocabulary."""
-    app = create_app(model_loader=lambda: fake_model(max_tokens=512)[0], database=None, elasticsearch=None)
+    """App with an in-memory fake embedding model, a fake reranker and no
+    database: offline, no torch. The fake embedder has the real model's
+    512-token limit so default chunking configs are valid, but an 8-dimensional
+    output and a ~40-word vocabulary."""
+    app = create_app(model_loader=lambda: fake_model(max_tokens=512)[0], database=None, elasticsearch=None,
+                     reranker_loader=lambda: fake_reranker()[0])
     with TestClient(app, client=LOOPBACK_CLIENT) as test_client:
         yield test_client
 

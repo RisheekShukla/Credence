@@ -1,0 +1,1555 @@
+{
+  "before": {
+    "label": "rerank-2026-12-12",
+    "timestamp": "2026-12-11T21:49:25+00:00",
+    "strategy": "semantic",
+    "git_commit": "209e8ccbb979ccd9e1e866f4fb0a9f22f58c6317",
+    "uncommitted_files": [],
+    "chunking": {
+      "target_tokens": 400,
+      "max_tokens": 480,
+      "overlap_tokens": 50,
+      "chunker_version": "2"
+    },
+    "total_chunks": 49,
+    "elasticsearch": null,
+    "fusion": null,
+    "rerank": null
+  },
+  "after": {
+    "label": "rerank-2026-12-12",
+    "timestamp": "2026-12-11T21:49:25+00:00",
+    "strategy": "rerank_sem_d50",
+    "git_commit": "209e8ccbb979ccd9e1e866f4fb0a9f22f58c6317",
+    "uncommitted_files": [],
+    "chunking": {
+      "target_tokens": 400,
+      "max_tokens": 480,
+      "overlap_tokens": 50,
+      "chunker_version": "2"
+    },
+    "total_chunks": 49,
+    "elasticsearch": {
+      "version": "9.6.0",
+      "index": "credence_chunks",
+      "analyzer": "english",
+      "mapping_fingerprint": "a48f05e7ec536b2fb0f95247b09ab8a07d44cc3afbc2a074bf709496c03efdf9"
+    },
+    "fusion": null,
+    "rerank": {
+      "candidates": "semantic",
+      "candidate_depth": 50,
+      "model": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+      "fingerprint": "f9a2ce733f1d451644ab5637e897e274b0a2251d02360605d3b796e996aa8e3f",
+      "output": "raw_logit",
+      "mean_pool_section_recall": 1.0,
+      "mean_inference_ms": 1031.643519443201
+    }
+  },
+  "k_detail": 5,
+  "metrics": {
+    "direct": {
+      "queries": 18,
+      "at_k": {
+        "1": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 0.9722222222222222,
+            "after": 0.9722222222222222,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        },
+        "3": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.35185185185185186,
+            "after": 0.35185185185185186,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        },
+        "5": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.21111111111111114,
+            "after": 0.21111111111111114,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        },
+        "10": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.10555555555555557,
+            "after": 0.10555555555555557,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        },
+        "20": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.052777777777777785,
+            "after": 0.052777777777777785,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        },
+        "50": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.021111111111111112,
+            "after": 0.021111111111111112,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        }
+      }
+    },
+    "paraphrase": {
+      "queries": 6,
+      "at_k": {
+        "1": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 0.9166666666666666,
+            "after": 0.9166666666666666,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        },
+        "3": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 0.9166666666666666,
+            "after": 0.9166666666666666,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.3333333333333333,
+            "after": 0.3333333333333333,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        },
+        "5": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 0.9166666666666666,
+            "delta": -0.08333333333333337
+          },
+          "chunk_precision": {
+            "before": 0.23333333333333336,
+            "after": 0.20000000000000004,
+            "delta": -0.033333333333333326
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        },
+        "10": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 0.9166666666666666,
+            "delta": -0.08333333333333337
+          },
+          "chunk_precision": {
+            "before": 0.11666666666666668,
+            "after": 0.10000000000000002,
+            "delta": -0.016666666666666663
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        },
+        "20": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.05833333333333334,
+            "after": 0.05833333333333334,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        },
+        "50": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.023333333333333334,
+            "after": 0.023333333333333334,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        }
+      }
+    },
+    "multi_section": {
+      "queries": 4,
+      "at_k": {
+        "1": {
+          "hit_rate": {
+            "before": 0.5,
+            "after": 0.5,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 0.25,
+            "after": 0.25,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.5,
+            "after": 0.5,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 0.5,
+            "after": 0.5,
+            "delta": 0.0
+          }
+        },
+        "3": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 0.625,
+            "after": 0.625,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.41666666666666663,
+            "after": 0.41666666666666663,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 0.6666666666666666,
+            "after": 0.75,
+            "delta": 0.08333333333333337
+          }
+        },
+        "5": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 0.75,
+            "after": 0.875,
+            "delta": 0.125
+          },
+          "chunk_precision": {
+            "before": 0.30000000000000004,
+            "after": 0.35000000000000003,
+            "delta": 0.04999999999999999
+          },
+          "mrr": {
+            "before": 0.6666666666666666,
+            "after": 0.75,
+            "delta": 0.08333333333333337
+          }
+        },
+        "10": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.2,
+            "after": 0.2,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 0.6666666666666666,
+            "after": 0.75,
+            "delta": 0.08333333333333337
+          }
+        },
+        "20": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.1,
+            "after": 0.1,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 0.6666666666666666,
+            "after": 0.75,
+            "delta": 0.08333333333333337
+          }
+        },
+        "50": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.04,
+            "after": 0.04,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 0.6666666666666666,
+            "after": 0.75,
+            "delta": 0.08333333333333337
+          }
+        }
+      }
+    },
+    "hard_negative": {
+      "queries": 4,
+      "at_k": {
+        "1": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        },
+        "3": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.3333333333333333,
+            "after": 0.3333333333333333,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        },
+        "5": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.2,
+            "after": 0.2,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        },
+        "10": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.1,
+            "after": 0.1,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        },
+        "20": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.05,
+            "after": 0.05,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        },
+        "50": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.02,
+            "after": 0.02,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          }
+        }
+      }
+    },
+    "all_in_corpus": {
+      "queries": 32,
+      "at_k": {
+        "1": {
+          "hit_rate": {
+            "before": 0.9375,
+            "after": 0.9375,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 0.875,
+            "after": 0.875,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.9375,
+            "after": 0.9375,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 0.9375,
+            "after": 0.9375,
+            "delta": 0.0
+          }
+        },
+        "3": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 0.9375,
+            "after": 0.9375,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.35416666666666663,
+            "after": 0.35416666666666663,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 0.9583333333333334,
+            "after": 0.96875,
+            "delta": 0.01041666666666663
+          }
+        },
+        "5": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 0.96875,
+            "after": 0.96875,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.225,
+            "after": 0.225,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 0.9583333333333334,
+            "after": 0.96875,
+            "delta": 0.01041666666666663
+          }
+        },
+        "10": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 0.984375,
+            "delta": -0.015625
+          },
+          "chunk_precision": {
+            "before": 0.11875000000000001,
+            "after": 0.115625,
+            "delta": -0.0031250000000000028
+          },
+          "mrr": {
+            "before": 0.9583333333333334,
+            "after": 0.96875,
+            "delta": 0.01041666666666663
+          }
+        },
+        "20": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.059375000000000004,
+            "after": 0.059375000000000004,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 0.9583333333333334,
+            "after": 0.96875,
+            "delta": 0.01041666666666663
+          }
+        },
+        "50": {
+          "hit_rate": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "section_recall": {
+            "before": 1.0,
+            "after": 1.0,
+            "delta": 0.0
+          },
+          "chunk_precision": {
+            "before": 0.02375,
+            "after": 0.02375,
+            "delta": 0.0
+          },
+          "mrr": {
+            "before": 0.9583333333333334,
+            "after": 0.96875,
+            "delta": 0.01041666666666663
+          }
+        }
+      }
+    }
+  },
+  "latency": {
+    "top_k_request": {
+      "median_ms": {
+        "before": 30.561399995349348,
+        "after": 1029.7441999427974,
+        "delta": 999.1827999474481
+      },
+      "p95_ms": {
+        "before": 35.000599920749664,
+        "after": 1927.6783000677824,
+        "delta": 1892.6777001470327
+      },
+      "max_ms": {
+        "before": 35.51509999670088,
+        "after": 2024.9916999600828,
+        "delta": 1989.476599963382
+      }
+    },
+    "top_5_reference": {
+      "median_ms": {
+        "before": 25.675049982964993,
+        "after": 1140.3658500639722,
+        "delta": 1114.6908000810072
+      },
+      "p95_ms": {
+        "before": 35.40889988653362,
+        "after": 1897.6668999530375,
+        "delta": 1862.2580000665039
+      },
+      "max_ms": {
+        "before": 41.85649985447526,
+        "after": 1907.5242998078465,
+        "delta": 1865.6677999533713
+      }
+    }
+  },
+  "queries": [
+    {
+      "query_id": "q01",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.8499211072921813,
+        "after": 9.69447135925293
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q02",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.8463857769966125,
+        "after": 9.778558731079102
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q03",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.774135314647416,
+        "after": 4.656698226928711
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q04",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.7987710597328451,
+        "after": 8.574370384216309
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q05",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.8611943208459439,
+        "after": 8.905227661132812
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q06",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.8411227085882982,
+        "after": 9.78563117980957
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q07",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.8447424173355103,
+        "after": 6.075866222381592
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q08",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.7731971971153381,
+        "after": 1.623847246170044
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q09",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.7953824990067633,
+        "after": 7.509212493896484
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q10",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.7771169774865206,
+        "after": 5.44038200378418
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q11",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.6985239149899584,
+        "after": 7.982175827026367
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q12",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.8162603487813279,
+        "after": 8.05781078338623
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q13",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.818829487631949,
+        "after": 9.546308517456055
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q14",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.8873964745458792,
+        "after": 9.494268417358398
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q15",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.8393292331295763,
+        "after": 9.046144485473633
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.4,
+        "after": 0.4
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q16",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.8425670266151428,
+        "after": 8.277510643005371
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q17",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.8434838149855381,
+        "after": 7.883301734924316
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q18",
+      "query_type": "direct",
+      "top1_score": {
+        "before": 0.7765700817108154,
+        "after": 6.993608474731445
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q19",
+      "query_type": "paraphrase",
+      "top1_score": {
+        "before": 0.6977828741073658,
+        "after": -6.7767333984375
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q20",
+      "query_type": "paraphrase",
+      "top1_score": {
+        "before": 0.683190307997503,
+        "after": -7.72138786315918
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q21",
+      "query_type": "paraphrase",
+      "top1_score": {
+        "before": 0.6882221327092806,
+        "after": -3.4840586185455322
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q22",
+      "query_type": "paraphrase",
+      "top1_score": {
+        "before": 0.7478511929512024,
+        "after": 4.582480430603027
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q23",
+      "query_type": "paraphrase",
+      "top1_score": {
+        "before": 0.6869432107277906,
+        "after": -3.0314855575561523
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 0.5
+      },
+      "chunk_precision_at_5": {
+        "before": 0.4,
+        "after": 0.2
+      },
+      "verdict": "regressed"
+    },
+    {
+      "query_id": "q24",
+      "query_type": "paraphrase",
+      "top1_score": {
+        "before": 0.7165292546030215,
+        "after": -0.33551523089408875
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q25",
+      "query_type": "multi_section",
+      "top1_score": {
+        "before": 0.7194947814790843,
+        "after": 3.1400880813598633
+      },
+      "first_relevant_rank": {
+        "before": 3,
+        "after": 2
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.4,
+        "after": 0.4
+      },
+      "verdict": "improved"
+    },
+    {
+      "query_id": "q26",
+      "query_type": "multi_section",
+      "top1_score": {
+        "before": 0.8572420137298711,
+        "after": 6.652572154998779
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.4,
+        "after": 0.4
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q27",
+      "query_type": "multi_section",
+      "top1_score": {
+        "before": 0.744207293485731,
+        "after": 0.898625373840332
+      },
+      "first_relevant_rank": {
+        "before": 3,
+        "after": 2
+      },
+      "section_recall_at_5": {
+        "before": 0.5,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.4
+      },
+      "verdict": "improved"
+    },
+    {
+      "query_id": "q28",
+      "query_type": "multi_section",
+      "top1_score": {
+        "before": 0.8424806407070938,
+        "after": 7.808320999145508
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 0.5,
+        "after": 0.5
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q29",
+      "query_type": "hard_negative",
+      "top1_score": {
+        "before": 0.835492630542209,
+        "after": 7.500555992126465
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q30",
+      "query_type": "hard_negative",
+      "top1_score": {
+        "before": 0.7645623087882996,
+        "after": 7.321045875549316
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q31",
+      "query_type": "hard_negative",
+      "top1_score": {
+        "before": 0.7722875747337848,
+        "after": 6.226558208465576
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q32",
+      "query_type": "hard_negative",
+      "top1_score": {
+        "before": 0.7661430379067055,
+        "after": 1.0669491291046143
+      },
+      "first_relevant_rank": {
+        "before": 1,
+        "after": 1
+      },
+      "section_recall_at_5": {
+        "before": 1.0,
+        "after": 1.0
+      },
+      "chunk_precision_at_5": {
+        "before": 0.2,
+        "after": 0.2
+      },
+      "verdict": "unchanged"
+    },
+    {
+      "query_id": "q33",
+      "query_type": "out_of_corpus",
+      "top1_score": {
+        "before": 0.5716110297557427,
+        "after": -11.156805038452148
+      },
+      "verdict": "out_of_corpus"
+    },
+    {
+      "query_id": "q34",
+      "query_type": "out_of_corpus",
+      "top1_score": {
+        "before": 0.5242690629167951,
+        "after": -10.663719177246094
+      },
+      "verdict": "out_of_corpus"
+    },
+    {
+      "query_id": "q35",
+      "query_type": "out_of_corpus",
+      "top1_score": {
+        "before": 0.5094559344487173,
+        "after": -8.627785682678223
+      },
+      "verdict": "out_of_corpus"
+    },
+    {
+      "query_id": "q36",
+      "query_type": "out_of_corpus",
+      "top1_score": {
+        "before": 0.399436306936631,
+        "after": -11.014880180358887
+      },
+      "verdict": "out_of_corpus"
+    }
+  ],
+  "verdict_counts": {
+    "improved": 2,
+    "regressed": 1,
+    "mixed": 0,
+    "unchanged": 29,
+    "out_of_corpus": 4
+  },
+  "failures": {
+    "before_only": [],
+    "after_only": [
+      "q23"
+    ],
+    "both": [
+      "q25",
+      "q27",
+      "q28"
+    ]
+  },
+  "chunk_counts": [
+    {
+      "filename": "01_personal_loan_eligibility.pdf",
+      "before": 6,
+      "after": 6
+    },
+    {
+      "filename": "02_income_verification_standards.pdf",
+      "before": 7,
+      "after": 7
+    },
+    {
+      "filename": "03_interest_rate_and_fee_schedule.pdf",
+      "before": 6,
+      "after": 6
+    },
+    {
+      "filename": "04_debt_burden_rules.pdf",
+      "before": 6,
+      "after": 6
+    },
+    {
+      "filename": "05_collateral_and_ltv_policy.pdf",
+      "before": 6,
+      "after": 6
+    },
+    {
+      "filename": "06_kyc_and_document_checklist.pdf",
+      "before": 6,
+      "after": 6
+    },
+    {
+      "filename": "07_delinquency_and_collections.pdf",
+      "before": 6,
+      "after": 6
+    },
+    {
+      "filename": "08_restructuring_and_hardship.pdf",
+      "before": 6,
+      "after": 6
+    }
+  ],
+  "title_only_hits": {
+    "before": {
+      "distinct_chunks_in_all_hits": 0,
+      "distinct_chunks_in_top5": 0,
+      "queries_with_one_in_top5": 0
+    },
+    "after": {
+      "distinct_chunks_in_all_hits": 0,
+      "distinct_chunks_in_top5": 0,
+      "queries_with_one_in_top5": 0
+    }
+  }
+}

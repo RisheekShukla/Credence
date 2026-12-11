@@ -6,13 +6,13 @@
  *             semantic  POST /retrieval/search   (pgvector exact cosine)
  *             keyword   POST /retrieval/keyword  (Elasticsearch BM25)
  *             hybrid    POST /retrieval/hybrid   (Reciprocal Rank Fusion of both; candidate depth + k from the controls)
+ *             rerank    POST /retrieval/rerank   (cross-encoder over the semantic or hybrid pool; pool + depth from the controls)
  *           -> one "run" {key, strategy, latencyMs, response | error} each
  *   threshold slider: re-renders acceptance from the stored runs, no request.
  *
  * `state.runs` is a list rendered as side-by-side columns, each with its own
  * diagnostics, latency and scores; a failing strategy shows its error in its
- * own column instead of hiding the others. Later strategies (reranking) are
- * more entries in STRATEGIES.
+ * own column instead of hiding the others.
  */
 (() => {
   "use strict";
@@ -24,6 +24,7 @@
     semantic: { path: "/retrieval/search", title: "semantic · exact cosine (pgvector <=>)", scoreKind: "cosine" },
     keyword: { path: "/retrieval/keyword", title: "keyword · BM25 (Elasticsearch)", scoreKind: "bm25" },
     hybrid: { path: "/retrieval/hybrid", title: "hybrid · RRF (semantic + keyword)", scoreKind: "rrf" },
+    rerank: { path: "/retrieval/rerank", title: "rerank · cross-encoder (raw logit)", scoreKind: "logit" },
   };
 
   const state = {
@@ -141,6 +142,8 @@
     const run = { key, strategy: def.title, scoreKind: def.scoreKind, latencyMs: 0, response: null, error: null };
     if (key === "hybrid") {  // the fusion parameters apply to this strategy only
       body = { ...body, candidate_depth: parseInt($("#depth").value, 10), rrf_k: parseInt($("#rrfk").value, 10) };
+    } else if (key === "rerank") {  // pool source + depth; the hybrid pool reuses the RRF k control for its order
+      body = { ...body, candidates: $("#rerank-pool").value, candidate_depth: parseInt($("#rerank-depth").value, 10), rrf_k: parseInt($("#rrfk").value, 10) };
     }
     const t0 = performance.now();
     try {
@@ -241,6 +244,30 @@
           stat("keyword matching / stale dropped", `${k.corpus.matching_hits} / ${k.stale_hits_dropped}`, k.stale_hits_dropped > 0),
         );
       }
+    } else if (run.scoreKind === "logit") {
+      const c = res.candidates, rr = res.rerank, s = c.semantic, k = c.keyword;
+      const d = stat("keyword strategy", k ? (res.degraded ? `${k.status}: ${k.error_message || k.error_code}` : "ok") : "not used (semantic pool)", res.degraded);
+      if (res.degraded) d.classList.add("degraded");
+      into.append(
+        stat("request latency (browser)", `${run.latencyMs.toFixed(0)} ms`),
+        stat("rerank inference / slot wait (server)", `${rr.inference_ms.toFixed(0)} / ${rr.queue_wait_ms.toFixed(0)} ms`),
+        stat("pool · requested depth", `${c.source} · ${c.requested_depth}${c.rrf_k ? ` · k ${c.rrf_k}` : ""}`),
+        stat("pool size · in both", `${c.pool_size} · ${c.both_strategies}`, c.pool_size === 0),
+        stat("candidates semantic / keyword", `${s.candidates} / ${k ? k.candidates : "—"}`, s.candidates < c.requested_depth),
+        stat("pairs scored · truncated", `${rr.pairs_scored} · ${rr.truncated_pairs}`, rr.truncated_pairs > 0),
+        stat("batch size · batches", `${rr.batch_size} · ${rr.batches}`),
+        stat("query tokens / budget", `${rr.query_tokens} / ${rr.query_budget} (max ${rr.max_tokens} per pair)`),
+        stat("returned", `${res.results.length} of top_k ${res.top_k}`),
+        d,
+        stat("reranker", `${res.reranker.name.split("/").pop()} · ${res.reranker.fingerprint.slice(0, 8)} · ${res.reranker.output}`),
+        stat("compatible / incompatible docs", `${s.corpus.compatible_documents} / ${s.corpus.incompatible_documents}`, s.corpus.incompatible_documents > 0),
+      );
+      if (k && k.corpus) {
+        into.append(
+          stat("stored / indexed chunks", `${k.corpus.stored_chunks} / ${k.corpus.indexed_chunks}`, k.corpus.indexed_chunks !== k.corpus.stored_chunks),
+          stat("keyword matching / stale dropped", `${k.corpus.matching_hits} / ${k.stale_hits_dropped}`, k.stale_hits_dropped > 0),
+        );
+      }
     } else {
       // Four different numbers, kept apart on purpose: what PostgreSQL holds,
       // what the index holds, what matched the query, and what was stale.
@@ -306,29 +333,37 @@
           : "no results: no indexed chunk shares a term with the query (after analysis: stemming, stop words)";
       } else if (run.scoreKind === "rrf") {
         why = "no results: neither strategy returned a candidate" + (run.response.degraded ? " (keyword strategy degraded)" : "");
+      } else if (run.scoreKind === "logit") {
+        why = "no results: the candidate pool was empty, so the cross-encoder was not run" + (run.response.degraded ? " (keyword strategy degraded)" : "");
       }
       col.append(el("div", "panel muted", why));
       return col;
     }
-    const maxScore = Math.max(...run.response.results.map((h) => h.score));
-    for (const hit of run.response.results) col.append(renderCard(hit, run, maxScore));
+    const scores = run.response.results.map((h) => h.score);
+    const range = { max: Math.max(...scores), min: Math.min(...scores) };
+    for (const hit of run.response.results) col.append(renderCard(hit, run, range));
     return col;
   }
 
-  function renderCard(hit, run, maxScore) {
+  function renderCard(hit, run, range) {
     const node = $("#card-template").content.firstElementChild.cloneNode(true);
     const cosine = run.scoreKind === "cosine";
     const accepted = cosine ? hit.score >= state.threshold : true;  // the threshold is a cosine threshold
     node.classList.toggle("rejected", !accepted);
     node.classList.toggle("bm25", run.scoreKind === "bm25");
     node.classList.toggle("rrf", run.scoreKind === "rrf");
+    node.classList.toggle("logit", run.scoreKind === "logit");
     node.classList.toggle("expected-hit", isExpected(hit));
     node.querySelector(".rank").textContent = `#${hit.rank}`;
     // Cosine is in [-1, 1]: the bar maps [0, 1] onto the width and clamps
     // negatives to 0 (unit-length text embeddings score above 0 in practice).
-    // BM25 and fused RRF scores are not on a fixed scale, so their bar is
-    // relative to the column's best score.
-    const pct = cosine ? Math.max(0, Math.min(1, hit.score)) * 100 : (maxScore > 0 ? (hit.score / maxScore) * 100 : 0);
+    // BM25 and fused RRF scores are positive but not on a fixed scale, so
+    // their bar is relative to the column's best score. Cross-encoder logits
+    // can be negative: their bar spans the column's [min, max] range.
+    let pct;
+    if (cosine) pct = Math.max(0, Math.min(1, hit.score)) * 100;
+    else if (run.scoreKind === "logit") pct = range.max > range.min ? ((hit.score - range.min) / (range.max - range.min)) * 90 + 10 : 100;
+    else pct = range.max > 0 ? (hit.score / range.max) * 100 : 0;
     node.querySelector(".scorefill").style.width = `${pct}%`;
     node.querySelector(".scoremark").style.left = `${state.threshold * 100}%`;
     node.querySelector(".scoremark").style.display = cosine && state.threshold > 0 ? "" : "none";
@@ -339,6 +374,9 @@
       acc.className = `accept ${accepted ? "ok" : "no"}`;
     } else if (run.scoreKind === "rrf") {
       acc.textContent = "RRF · no threshold";
+      acc.className = "accept no";
+    } else if (run.scoreKind === "logit") {
+      acc.textContent = `logit · sigmoid ${hit.sigmoid_score.toFixed(3)} (not a probability)`;
       acc.className = "accept no";
     } else {
       acc.textContent = "BM25 · no threshold";
@@ -352,6 +390,17 @@
         box.append(c ? el("span", "contrib", `${name} #${c.rank} · ${c.score.toFixed(name === "semantic" ? 3 : 2)} · +${c.rrf.toFixed(5)}`)
                      : el("span", "contrib absent", `${name}: not in candidates`));
       }
+      node.querySelector(".card-head").after(box);
+    }
+    if (hit.candidate) {  // where the first stage(s) had this chunk before the cross-encoder moved it
+      const c = hit.candidate;
+      const box = el("div", "contribs");
+      box.append(el("span", "contrib", `pool #${c.pool_rank}`));
+      box.append(c.semantic_rank !== null ? el("span", "contrib", `semantic #${c.semantic_rank} · ${c.semantic_score.toFixed(3)}`) : el("span", "contrib absent", "semantic: not in candidates"));
+      if (c.keyword_rank !== null || run.response.candidates.source === "hybrid") {
+        box.append(c.keyword_rank !== null ? el("span", "contrib", `keyword #${c.keyword_rank} · ${c.keyword_score.toFixed(2)}`) : el("span", "contrib absent", "keyword: not in candidates"));
+      }
+      box.append(el("span", `contrib${hit.truncated ? " warn" : " absent"}`, `${hit.passage_tokens} passage tokens${hit.truncated ? " · truncated" : ""}`));
       node.querySelector(".card-head").after(box);
     }
 

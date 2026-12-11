@@ -43,6 +43,8 @@ button.link:hover { text-decoration: underline; }
 .run-head { font-weight: 600; font-size: 12px; color: var(--muted); padding: 2px 0 4px; border-bottom: 1px solid var(--border); }
 .card.bm25 .scorefill { background: #7c3aed; }
 .card.rrf .scorefill { background: #0f766e; }
+.card.logit .scorefill { background: #b45309; }
+.contrib.warn { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
 .hybrid-params { margin-top: 4px; } .hybrid-params input[type=number] { width: 100%; }
 .contribs { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 0; }
 .contrib { font: 11px var(--mono); padding: 1px 7px; border-radius: 10px; background: #ecfeff; color: #155e75; border: 1px solid #a5f3fc; }

@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import time
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from typing import Annotated, Literal
 
 import numpy as np
@@ -31,6 +31,8 @@ from app.config import (
     DEFAULT_CHUNK_TARGET_TOKENS,
     DOCUMENT_LIST_MAX_LIMIT,
     MAX_UPLOAD_BYTES,
+    RERANK_DEFAULT_CANDIDATE_DEPTH,
+    RERANK_MAX_CANDIDATE_DEPTH,
 )
 from app.db import Database, DatabaseUnavailableError
 from app.embedding import (
@@ -41,7 +43,7 @@ from app.embedding import (
     shared_tokenizer,
 )
 from app.errors import DocumentNotFoundError, EmptyQueryError, UnknownDocumentIdsError, public_keyword_error
-from app.fusion import RankedCandidate, dedupe, rrf
+from app.fusion import FusedCandidate, RankedCandidate, dedupe, rrf
 from app.extraction import PageText, extract_pages, extract_pages_with_layout
 from app.inference import InferenceGate
 from app.keyword_index import (
@@ -51,12 +53,15 @@ from app.keyword_index import (
     KeywordSearchUnavailableError,
 )
 from app.outbox import OutboxEvent, latest_event
+from app.reranker import RerankerModel, RerankerOutputError, RerankerUnavailableError, RerankResult, sigmoid
 from app.repository import (
     ChunkRecord,
     DocumentRecord,
     DuplicateDocumentError,
     NewChunk,
     NewDocument,
+    SearchHit,
+    SearchResult,
     StoredChunk,
     count_documents,
     fetch_chunks_by_ids,
@@ -70,11 +75,22 @@ from app.repository import (
     search,
 )
 from app.schemas import (
+    CandidatePoolModel,
+    CandidateRanksModel,
     ChunkingConfigModel,
     ChunkingDefaultsModel,
     ChunkingResponse,
     ChunkModel,
     CorpusModel,
+    PoolEntryModel,
+    RerankerIdentityModel,
+    RerankerInfoResponse,
+    RerankerLimitsModel,
+    RerankerSummary,
+    RerankHitModel,
+    RerankRequest,
+    RerankResponse,
+    RerankStatsModel,
     DocumentDetailResponse,
     DocumentListResponse,
     EmbeddedChunkModel,
@@ -765,6 +781,137 @@ _HYBRID_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
 _DEGRADED_STATUS = {"keyword_search_unavailable": "unavailable", "keyword_index_missing": "index_missing"}
 
 
+@dataclass
+class CandidatePool:
+    """The first-stage candidates of one query, shared by /retrieval/hybrid and
+    /retrieval/rerank. `fused` is the pool in RRF order (semantic order when the
+    keyword strategy was not used or not available); `rows` hydrates every
+    candidate; `kw_block` is None when the keyword strategy was not requested."""
+
+    embedded: EmbeddingResult
+    sem_result: SearchResult
+    sem_ms: float
+    sem_ranked: list[RankedCandidate]
+    kw_block: KeywordStrategyModel | None
+    kw_live: list[RankedCandidate]
+    fused: list[FusedCandidate]
+    rows: dict[uuid.UUID, SearchHit | StoredChunk]
+
+    @property
+    def degraded(self) -> bool:
+        return self.kw_block is not None and self.kw_block.status != "ok"
+
+    def semantic_block(self, depth: int) -> SemanticStrategyModel:
+        return SemanticStrategyModel(status="ok", requested_depth=depth, candidates=len(self.sem_ranked), latency_ms=self.sem_ms,
+                                     query_token_count=self.embedded.token_counts[0], corpus=CorpusModel(**asdict(self.sem_result.counts)))
+
+    def document(self, row: SearchHit | StoredChunk) -> SearchDocumentModel:
+        return SearchDocumentModel(filename=row.filename, sha256=row.sha256, created_at=row.created_at)
+
+
+async def _gather_candidates(
+    request: Request, query: str, document_ids: list[uuid.UUID] | None, depth: int, rrf_k: int, allow_degraded: bool, use_keyword: bool,
+) -> CandidatePool:
+    """Validate the filter once, run the semantic search (and, if `use_keyword`,
+    the keyword search) CONCURRENTLY for `depth` candidates each, hydrate the
+    union once, drop stale keyword ids BEFORE ranks are assigned, and fuse by
+    RRF. Degraded mode (keyword unavailable) follows the hybrid contract."""
+    db, model, gate = _database(request), _embedder(request), _gate(request)
+    index: KeywordIndex | None = request.app.state.keyword_index
+    ids = list(document_ids) if document_ids is not None else None
+    fingerprint = model.identity.fingerprint
+
+    # 1. Validate the filter once, for both strategies, and count the source of truth.
+    def precheck():
+        with db.connection() as conn, conn.transaction():
+            missing = missing_document_ids(conn, ids) if ids is not None else []
+            return missing, (keyword_corpus_counts(conn, ids) if not missing and use_keyword else None)
+
+    missing, kw_counts = await run_in_threadpool(precheck)
+    if missing:
+        raise UnknownDocumentIdsError("Unknown document ids: " + ", ".join(str(i) for i in missing) + ".")
+
+    # 2. Both strategies concurrently (two worker threads; the inference gate still serializes embedding).
+    def semantic():
+        t0 = time.perf_counter()
+        embedded = gate.run(lambda: model.embed_query(query))
+        vector = embedded.vectors[0]
+        if vector.shape != (model.identity.dimension,) or not np.isfinite(vector).all():
+            raise EmbeddingOutputError(f"bad query vector shape {vector.shape}")
+        with db.connection() as conn:
+            result = search(conn, vector, fingerprint, depth, ids)
+        return embedded, result, (time.perf_counter() - t0) * 1000
+
+    def keyword():
+        t0 = time.perf_counter()
+        if index is None:
+            raise KeywordSearchUnavailableError("keyword search is not configured (ELASTICSEARCH_URL unset)")
+        hits = index.search(query, depth, ids, model_fingerprint=fingerprint)
+        return hits, index.count(ids), index.count(None), (time.perf_counter() - t0) * 1000
+
+    if use_keyword:
+        sem_outcome, kw_outcome = await asyncio.gather(run_in_threadpool(semantic), run_in_threadpool(keyword), return_exceptions=True)
+    else:
+        (sem_outcome,), kw_outcome = await asyncio.gather(run_in_threadpool(semantic), return_exceptions=True), None
+    if isinstance(sem_outcome, BaseException):
+        raise sem_outcome  # semantic is required: its errors keep their own status codes
+    embedded, sem_result, sem_ms = sem_outcome
+
+    kw_block: KeywordStrategyModel | None = None
+    kw_ranked: list[RankedCandidate] = []
+    if isinstance(kw_outcome, BaseException):
+        if not isinstance(kw_outcome, KeywordSearchError) or getattr(kw_outcome, "status_code", 500) != 503:
+            raise kw_outcome  # programming errors and unexpected Elasticsearch failures are never "degraded"
+        if not allow_degraded:
+            raise kw_outcome
+        _, code, message = public_keyword_error(kw_outcome)
+        status = "not_configured" if "not configured" in kw_outcome.message else _DEGRADED_STATUS.get(code, "unavailable")
+        kw_block = KeywordStrategyModel(status=status, requested_depth=depth, candidates=0, stale_hits_dropped=0,
+                                        latency_ms=0.0, corpus=None, index=None, error_code=code, error_message=message)
+    elif kw_outcome is not None:
+        kw_hits, kw_indexed, kw_total, kw_ms = kw_outcome
+        kw_ranked = [RankedCandidate(r.chunk_id, r.score) for r in kw_hits.ranked]
+
+    # 3. Hydrate the union of candidates once; keyword ids missing from PostgreSQL are stale and dropped BEFORE fusion.
+    sem_ranked = dedupe(RankedCandidate(h.chunk_id, h.score) for h in sem_result.hits)
+    rows: dict[uuid.UUID, SearchHit | StoredChunk] = {h.chunk_id: h for h in sem_result.hits}
+    keyword_only = [c.chunk_id for c in kw_ranked if c.chunk_id not in rows]
+
+    def hydrate() -> dict:
+        with db.connection() as conn:
+            return fetch_chunks_by_ids(conn, keyword_only)
+
+    stored = await run_in_threadpool(hydrate) if keyword_only else {}
+    rows.update(stored)
+    stale = [c.chunk_id for c in kw_ranked if c.chunk_id not in rows]
+    kw_live = dedupe(kw_ranked, drop=stale)
+    if kw_outcome is not None and not isinstance(kw_outcome, BaseException):
+        kw_block = KeywordStrategyModel(
+            status="ok", requested_depth=depth, candidates=len(kw_live), stale_hits_dropped=len(stale), latency_ms=kw_ms,
+            corpus=KeywordCorpusModel(documents=kw_counts.documents, stored_chunks=kw_counts.stored_chunks, indexed_chunks=kw_indexed,
+                                      index_total_chunks=kw_total, matching_hits=kw_hits.total, stale_hits_dropped=len(stale)),
+            index=KeywordIndexModel(name=index.index, analyzer=KEYWORD_ANALYZER, fields=list(KEYWORD_SEARCH_FIELDS), mapping_fingerprint=MAPPING_FINGERPRINT),
+        )
+
+    # 4. Fuse by rank, order deterministically.
+    def meta(chunk_id: uuid.UUID):
+        row = rows[chunk_id]
+        return row.document_id, row.chunk_index
+
+    by_strategy = {"semantic": sem_ranked}
+    if kw_block is not None and kw_block.status == "ok":
+        by_strategy["keyword"] = kw_live
+    fused = rrf(by_strategy, rrf_k, tie_break=meta)
+    return CandidatePool(embedded, sem_result, sem_ms, sem_ranked, kw_block, kw_live, fused, rows)
+
+
+def _hit_fields(row: SearchHit | StoredChunk, pool: CandidatePool) -> dict:
+    return dict(
+        chunk_id=row.chunk_id, document_id=row.document_id, index=row.chunk_index, text=row.text, token_count=row.token_count,
+        page_start=row.page_start, page_end=row.page_end, heuristic_headings=row.headings, segments=row.segments, document=pool.document(row),
+    )
+
+
 @router.post("/retrieval/hybrid", response_model=HybridSearchResponse, responses=_HYBRID_ERROR_RESPONSES)
 async def retrieval_hybrid(request: Request, body: HybridSearchRequest) -> HybridSearchResponse:
     """Run the semantic search (/retrieval/search) and the keyword search
@@ -786,125 +933,160 @@ async def retrieval_hybrid(request: Request, body: HybridSearchRequest) -> Hybri
     turned into a degraded answer."""
     if not body.query.strip():
         raise EmptyQueryError("Query is empty.")
-    db, model, gate = _database(request), _embedder(request), _gate(request)
-    index: KeywordIndex | None = request.app.state.keyword_index
-    ids = list(body.document_ids) if body.document_ids is not None else None
-    fingerprint = model.identity.fingerprint
+    pool = await _gather_candidates(request, body.query, body.document_ids, body.candidate_depth, body.rrf_k, body.allow_degraded, use_keyword=True)
+    assert pool.kw_block is not None
 
-    # 1. Validate the filter once, for both strategies, and count the source of truth.
-    def precheck():
-        with db.connection() as conn, conn.transaction():
-            missing = missing_document_ids(conn, ids) if ids is not None else []
-            return missing, (keyword_corpus_counts(conn, ids) if not missing else None)
-
-    missing, kw_counts = await run_in_threadpool(precheck)
-    if missing:
-        raise UnknownDocumentIdsError("Unknown document ids: " + ", ".join(str(i) for i in missing) + ".")
-
-    # 2. Both strategies concurrently (two worker threads; the inference gate still serializes embedding).
-    def semantic():
-        t0 = time.perf_counter()
-        embedded = gate.run(lambda: model.embed_query(body.query))
-        vector = embedded.vectors[0]
-        if vector.shape != (model.identity.dimension,) or not np.isfinite(vector).all():
-            raise EmbeddingOutputError(f"bad query vector shape {vector.shape}")
-        with db.connection() as conn:
-            result = search(conn, vector, fingerprint, body.candidate_depth, ids)
-        return embedded, result, (time.perf_counter() - t0) * 1000
-
-    def keyword():
-        t0 = time.perf_counter()
-        if index is None:
-            raise KeywordSearchUnavailableError("keyword search is not configured (ELASTICSEARCH_URL unset)")
-        hits = index.search(body.query, body.candidate_depth, ids, model_fingerprint=fingerprint)
-        return hits, index.count(ids), index.count(None), (time.perf_counter() - t0) * 1000
-
-    sem_outcome, kw_outcome = await asyncio.gather(run_in_threadpool(semantic), run_in_threadpool(keyword), return_exceptions=True)
-    if isinstance(sem_outcome, BaseException):
-        raise sem_outcome  # semantic is required: its errors keep their own status codes
-    embedded, sem_result, sem_ms = sem_outcome
-
-    kw_block: KeywordStrategyModel
-    kw_ranked = []
-    if isinstance(kw_outcome, BaseException):
-        if not isinstance(kw_outcome, KeywordSearchError) or getattr(kw_outcome, "status_code", 500) != 503:
-            raise kw_outcome  # programming errors and unexpected Elasticsearch failures are never "degraded"
-        if not body.allow_degraded:
-            raise kw_outcome
-        _, code, message = public_keyword_error(kw_outcome)
-        status = "not_configured" if "not configured" in kw_outcome.message else _DEGRADED_STATUS.get(code, "unavailable")
-        kw_block = KeywordStrategyModel(status=status, requested_depth=body.candidate_depth, candidates=0, stale_hits_dropped=0,
-                                        latency_ms=0.0, corpus=None, index=None, error_code=code, error_message=message)
-    else:
-        kw_hits, kw_indexed, kw_total, kw_ms = kw_outcome
-        kw_ranked = [RankedCandidate(r.chunk_id, r.score) for r in kw_hits.ranked]
-
-    # 3. Hydrate the union of candidates once; keyword ids missing from PostgreSQL are stale and dropped BEFORE fusion.
-    sem_ranked = dedupe(RankedCandidate(h.chunk_id, h.score) for h in sem_result.hits)
-    sem_rows = {h.chunk_id: h for h in sem_result.hits}
-    keyword_only = [c.chunk_id for c in kw_ranked if c.chunk_id not in sem_rows]
-
-    def hydrate() -> dict:
-        with db.connection() as conn:
-            return fetch_chunks_by_ids(conn, keyword_only)
-
-    stored = await run_in_threadpool(hydrate) if keyword_only else {}
-    stale = [c.chunk_id for c in kw_ranked if c.chunk_id not in sem_rows and c.chunk_id not in stored]
-    kw_live = dedupe(kw_ranked, drop=stale)
-    if not isinstance(kw_outcome, BaseException):
-        kw_block = KeywordStrategyModel(
-            status="ok", requested_depth=body.candidate_depth, candidates=len(kw_live), stale_hits_dropped=len(stale), latency_ms=kw_ms,
-            corpus=KeywordCorpusModel(documents=kw_counts.documents, stored_chunks=kw_counts.stored_chunks, indexed_chunks=kw_indexed,
-                                      index_total_chunks=kw_total, matching_hits=kw_hits.total, stale_hits_dropped=len(stale)),
-            index=KeywordIndexModel(name=index.index, analyzer=KEYWORD_ANALYZER, fields=list(KEYWORD_SEARCH_FIELDS), mapping_fingerprint=MAPPING_FINGERPRINT),
+    results = [
+        HybridHitModel(
+            rank=position, score=f.score, **_hit_fields(pool.rows[f.chunk_id], pool),
+            contributions={
+                name: (ContributionModel(rank=c.rank, score=c.score, rrf=c.rrf) if (c := f.contributions.get(name)) else None)
+                for name in ("semantic", "keyword")
+            },
         )
-
-    # 4. Fuse by rank, order deterministically, slice.
-    def meta(chunk_id: uuid.UUID):
-        row = sem_rows.get(chunk_id) or stored[chunk_id]
-        return row.document_id, row.chunk_index
-
-    by_strategy = {"semantic": sem_ranked}
-    if kw_block.status == "ok":
-        by_strategy["keyword"] = kw_live
-    fused = rrf(by_strategy, body.rrf_k, tie_break=meta)
-
-    results: list[HybridHitModel] = []
-    for position, f in enumerate(fused[: body.top_k], start=1):
-        row = sem_rows.get(f.chunk_id) or stored[f.chunk_id]
-        results.append(
-            HybridHitModel(
-                rank=position,
-                score=f.score,
-                chunk_id=f.chunk_id,
-                document_id=row.document_id,
-                index=row.chunk_index,
-                text=row.text,
-                token_count=row.token_count,
-                page_start=row.page_start,
-                page_end=row.page_end,
-                heuristic_headings=row.headings,
-                segments=row.segments,
-                document=SearchDocumentModel(filename=row.filename, sha256=row.sha256, created_at=row.created_at),
-                contributions={
-                    name: (ContributionModel(rank=c.rank, score=c.score, rrf=c.rrf) if (c := f.contributions.get(name)) else None)
-                    for name in ("semantic", "keyword")
-                },
-            )
-        )
-
+        for position, f in enumerate(pool.fused[: body.top_k], start=1)
+    ]
     return HybridSearchResponse(
         query=body.query,
         top_k=body.top_k,
         document_ids=body.document_ids,
-        model=_model_summary(model),
-        fusion=FusionModel(k=body.rrf_k, candidate_depth=body.candidate_depth, fused_candidates=len(fused),
-                           both_strategies=sum(1 for f in fused if f.strategies == 2), model_fingerprint_filter=True),
-        degraded=kw_block.status != "ok",
-        strategies={
-            "semantic": SemanticStrategyModel(status="ok", requested_depth=body.candidate_depth, candidates=len(sem_ranked), latency_ms=sem_ms,
-                                              query_token_count=embedded.token_counts[0], corpus=CorpusModel(**asdict(sem_result.counts))),
-            "keyword": kw_block,
-        },
+        model=_model_summary(_embedder(request)),
+        fusion=FusionModel(k=body.rrf_k, candidate_depth=body.candidate_depth, fused_candidates=len(pool.fused),
+                           both_strategies=sum(1 for f in pool.fused if f.strategies == 2), model_fingerprint_filter=True),
+        degraded=pool.degraded,
+        strategies={"semantic": pool.semantic_block(body.candidate_depth), "keyword": pool.kw_block},
         results=results,
+    )
+
+
+# --- Reranking (cross-encoder second stage over a semantic or hybrid candidate pool) ----------------------
+
+_RERANK_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
+    422: {"model": ErrorResponse, "description": "empty_query, query_too_long (embedding budget), rerank_query_too_long (reranker budget), unknown_document_ids or validation error."},
+    500: {"model": ErrorResponse},
+    503: {"model": ErrorResponse, "description": "reranker_unavailable (RERANKER_ENABLED=false), inference slot busy, database unavailable; with candidates=hybrid and allow_degraded=false also the keyword 503 codes."},
+}
+
+
+def _reranker(request: Request) -> RerankerModel:
+    reranker = request.app.state.reranker
+    if reranker is None:
+        raise RerankerUnavailableError("reranking is disabled (RERANKER_ENABLED=false)")
+    return reranker
+
+
+def _reranker_summary(reranker: RerankerModel) -> RerankerSummary:
+    ident = reranker.identity
+    return RerankerSummary(name=ident.name, revision=ident.revision, revision_verified=ident.revision_verified,
+                           fingerprint=ident.fingerprint, max_tokens=ident.max_tokens, output=ident.output)
+
+
+@router.post("/retrieval/rerank", response_model=RerankResponse, responses=_RERANK_ERROR_RESPONSES)
+async def retrieval_rerank(request: Request, body: RerankRequest) -> RerankResponse:
+    """Second-stage retrieval: build a candidate pool with the first-stage
+    strategies (candidates=semantic: the semantic top-N; candidates=hybrid: the
+    union of the semantic and keyword top-N, exactly as /retrieval/hybrid builds
+    it), then score every (query, chunk text) pair with the cross-encoder and
+    return the top_k by RAW LOGIT (ties: document_id, chunk_index). The whole
+    pool is returned under `pool` with first-stage ranks, so the pool itself can
+    be evaluated independently of top_k. An empty pool runs no inference.
+
+    The query is checked against the reranker's own token budget first (422
+    rerank_query_too_long; the query is never truncated); only the chunk text is
+    truncated when a pair exceeds the limit, and every such pair is counted.
+    Scoring runs in bounded mini-batches inside the shared inference gate;
+    the wait for the slot and the inference time are reported separately."""
+    if not body.query.strip():
+        raise EmptyQueryError("Query is empty.")
+    reranker, gate = _reranker(request), _gate(request)
+    query_tokens = reranker.check_query(body.query)  # cheap, before any retrieval or inference
+
+    pool = await _gather_candidates(request, body.query, body.document_ids, body.candidate_depth, body.rrf_k, body.allow_degraded,
+                                    use_keyword=body.candidates == "hybrid")
+    ordered_rows = [pool.rows[f.chunk_id] for f in pool.fused]
+
+    # Score the pool, or skip the model entirely when there is nothing to score.
+    queue_wait_ms = 0.0
+    if ordered_rows:
+        texts = [row.text for row in ordered_rows]
+
+        def rerank() -> tuple[RerankResult, float]:
+            requested = time.perf_counter()
+            started: list[float] = []
+
+            def work() -> RerankResult:
+                started.append(time.perf_counter())
+                return reranker.score(body.query, texts)
+
+            result = gate.run(work)
+            return result, (started[0] - requested) * 1000
+
+        scored, queue_wait_ms = await run_in_threadpool(rerank)
+    else:
+        scored = RerankResult((), query_tokens, (), (), (), reranker.batch_size, 0, 0.0)
+    if len(scored.scores) != len(ordered_rows):
+        raise RerankerOutputError(f"{len(scored.scores)} scores for {len(ordered_rows)} candidates")
+
+    # Order by raw logit, then deterministically; the pool keeps every candidate in that order.
+    order = sorted(range(len(ordered_rows)), key=lambda i: (-scored.scores[i], ordered_rows[i].document_id, ordered_rows[i].chunk_index))
+
+    def ranks(i: int) -> CandidateRanksModel:
+        f = pool.fused[i]
+        s, k = f.contributions.get("semantic"), f.contributions.get("keyword")
+        return CandidateRanksModel(pool_rank=i + 1, semantic_rank=s.rank if s else None, semantic_score=s.score if s else None,
+                                   keyword_rank=k.rank if k else None, keyword_score=k.score if k else None)
+
+    pool_entries = [
+        PoolEntryModel(
+            chunk_id=ordered_rows[i].chunk_id, document_id=ordered_rows[i].document_id, index=ordered_rows[i].chunk_index,
+            document=pool.document(ordered_rows[i]), heuristic_headings=ordered_rows[i].headings, candidate=ranks(i),
+            rerank_rank=position, score=scored.scores[i], sigmoid_score=sigmoid(scored.scores[i]),
+            passage_tokens=scored.passage_tokens[i], truncated=scored.truncated[i],
+        )
+        for position, i in enumerate(order, start=1)
+    ]
+    results = [
+        RerankHitModel(
+            rank=position, score=scored.scores[i], sigmoid_score=sigmoid(scored.scores[i]), candidate=ranks(i),
+            passage_tokens=scored.passage_tokens[i], truncated=scored.truncated[i], **_hit_fields(ordered_rows[i], pool),
+        )
+        for position, i in enumerate(order[: body.top_k], start=1)
+    ]
+    return RerankResponse(
+        query=body.query,
+        top_k=body.top_k,
+        document_ids=body.document_ids,
+        model=_model_summary(_embedder(request)),
+        reranker=_reranker_summary(reranker),
+        candidates=CandidatePoolModel(
+            source=body.candidates, requested_depth=body.candidate_depth, pool_size=len(pool.fused),
+            rrf_k=body.rrf_k if body.candidates == "hybrid" else None,
+            both_strategies=sum(1 for f in pool.fused if f.strategies == 2),
+            semantic=pool.semantic_block(body.candidate_depth), keyword=pool.kw_block,
+        ),
+        degraded=pool.degraded,
+        rerank=RerankStatsModel(
+            pairs_scored=len(scored.scores), truncated_pairs=scored.truncated_pairs, query_tokens=scored.query_tokens,
+            query_budget=reranker.query_budget, max_tokens=reranker.identity.max_tokens, batch_size=scored.batch_size,
+            batches=scored.batches, queue_wait_ms=queue_wait_ms, inference_ms=scored.inference_ms,
+        ),
+        pool=pool_entries,
+        results=results,
+    )
+
+
+@router.get("/retrieval/reranker", response_model=RerankerInfoResponse, responses={503: {"model": ErrorResponse, "description": "reranker_unavailable."}})
+async def reranker_info(request: Request) -> RerankerInfoResponse:
+    """Identity and limits of the loaded cross-encoder, plus the shared gate's counters."""
+    reranker, gate = _reranker(request), _gate(request)
+    ident = reranker.identity
+    return RerankerInfoResponse(
+        model=RerankerIdentityModel(
+            name=ident.name, source=ident.source, revision=ident.revision, revision_verified=ident.revision_verified,
+            fingerprint=ident.fingerprint, max_tokens=ident.max_tokens, special_tokens_per_pair=ident.special_tokens_per_pair,
+            output=ident.output, library_versions=dict(ident.library_versions),
+        ),
+        limits=RerankerLimitsModel(query_content_budget=reranker.query_budget, batch_size=reranker.batch_size,
+                                   default_candidate_depth=RERANK_DEFAULT_CANDIDATE_DEPTH, max_candidate_depth=RERANK_MAX_CANDIDATE_DEPTH),
+        inference=InferenceStatsModel(max_waiting=gate.max_waiting, wait_timeout_seconds=gate.wait_timeout, **gate.stats),
     )

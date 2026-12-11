@@ -413,7 +413,7 @@ def test_hybrid_depth_blocks_are_strategy_keys_and_render_in_the_sweep_table() -
     from app.retrieval_eval import hybrid_depth, is_strategy_key, render_strategy_sweep, strategy_keys
 
     assert is_strategy_key("hybrid_d20") and hybrid_depth("hybrid_d20") == 20 and hybrid_depth("keyword") is None
-    assert not is_strategy_key("hybrid_20") and not is_strategy_key("rerank")
+    assert not is_strategy_key("hybrid_20") and not is_strategy_key("rerank_d10") and not is_strategy_key("rerank_kw_d10")
     run = two_strategy_run()
     run["hybrid_d10"] = {**run["keyword"], "limitations": ["rrf"], "fusion": {
         "method": "rrf", "rrf_k": 60, "candidate_depth": 10, "allow_degraded": False, "model_fingerprint_filter": True,
@@ -433,9 +433,62 @@ def test_hybrid_depth_blocks_are_strategy_keys_and_render_in_the_sweep_table() -
     assert "| fusion | — | RRF k=60, depth 10 |" in render_comparison(cmp)
 
     sweep = render_strategy_sweep(run, focus_ids=["q1"])
-    assert "| strategy | fusion | mean candidates" in sweep
-    assert "| hybrid_d10 | RRF k=60, depth 10 | 10.0 / 7.5 / 14.0 |" in sweep and "| semantic | — | — |" in sweep
+    assert "| strategy | config | mean candidates (sem / kw / pool) | pool recall |" in sweep
+    assert "| hybrid_d10 | RRF k=60, depth 10 | 10.0 / 7.5 / 14.0 | — |" in sweep and "| semantic | — | — | — |" in sweep
     assert "| q1* |" in sweep and "## First relevant rank per in-corpus query" in sweep
+    assert "## Candidate pool per in-corpus query" not in sweep  # no rerank block in this run
+
+
+def test_rerank_blocks_carry_pool_recall_independent_of_top_k_and_render() -> None:
+    from app.retrieval_eval import pool_summary, render_strategy_sweep, rerank_key, rerank_spec, strategy_keys
+
+    assert rerank_spec("rerank_sem_d10") == ("semantic", 10) and rerank_spec("rerank_hyb_d50") == ("hybrid", 50) and rerank_spec("hybrid_d10") is None
+    assert rerank_key("semantic", 10) == "rerank_sem_d10" and rerank_key("hybrid", 20) == "rerank_hyb_d20"
+
+    # The pool, ranked by first-stage pool rank: the labelled section sits at pool rank 7, far below any top-5 slice.
+    labels = [Label("doc_a", "Fees"), Label("doc_a", "Refunds")]
+    pool_hits = [Hit(rank=i, score=0.9 - i / 100, document="doc_b", headings=("Other",), chunk_index=i) for i in range(1, 7)]
+    pool_hits.append(Hit(rank=7, score=0.5, document="doc_a", headings=("Fees",), chunk_index=1))
+    summary = pool_summary(QueryEvaluation.build("q1", "direct", labels, pool_hits))
+    assert summary["pool_size"] == 7 and summary["section_recall"] == 0.5 and summary["first_relevant_pool_rank"] == 7
+    assert summary["relevant_chunks_in_pool"] == 1
+    assert summary["sections_in_pool"] == [{"document": "doc_a", "section": "Fees", "pool_rank": 7}, {"document": "doc_a", "section": "Refunds", "pool_rank": None}]
+    assert pool_summary(QueryEvaluation.build("q2", "direct", labels, []))["section_recall"] == 0.0
+
+    run = two_strategy_run()
+    model = {"name": "cross-encoder/x", "revision": "a" * 40, "fingerprint": "b" * 64, "output": "raw_logit", "max_tokens": 512}
+    for key, pool, kw in (("rerank_sem_d10", "semantic", None), ("rerank_hyb_d10", "hybrid", 7.5)):
+        block = {**run["keyword"], "limitations": ["ce"], "rerank": {
+            "method": "cross_encoder", "model": model, "candidates": pool, "candidate_depth": 10, "rrf_k": 60 if kw else None, "allow_degraded": False, "top_k": 50,
+            "mean_candidates": {"semantic": 10.0, "keyword": kw, "both": 3.0}, "mean_pool_size": 10.0 if kw is None else 14.0, "min_pool_size": 10, "max_pool_size": 16,
+            "in_corpus_queries": 2, "mean_pool_section_recall": 0.75, "queries_with_full_pool_recall": 1, "queries_with_relevant_in_pool": 2,
+            "pairs_scored_total": 28, "truncated_pairs_total": 1, "batch_size": 16,
+            "mean_inference_ms": 900.0, "p95_inference_ms": 1200.0, "max_inference_ms": 1200.0, "mean_queue_wait_ms": 0.2, "max_queue_wait_ms": 0.5,
+            "mean_server_ms": {"semantic": 30.0, "keyword": kw and 20.0}}}
+        block["queries"] = [dict(q) for q in block["queries"]]
+        for q in block["queries"]:
+            q["pool_summary"] = {"pool_size": 10, "section_recall": 1.0, "first_relevant_pool_rank": 3, "relevant_chunks_in_pool": 1, "sections_in_pool": []}
+        run[key] = block
+    run["run"]["strategies"] = ["semantic", "keyword", "rerank_sem_d10", "rerank_hyb_d10"]
+
+    assert strategy_keys(run) == ["semantic", "keyword", "rerank_sem_d10", "rerank_hyb_d10"]
+    sem = strategy_results(run, "rerank_sem_d10")
+    assert sem["rerank"]["candidates"] == "semantic" and "rerank_hyb_d10" not in sem
+    report = render_markdown(sem)
+    assert "Reranking: cross-encoder `cross-encoder/x`" in report and "raw logits, never a probability" in report
+    assert "mean section recall of the pool before reranking 0.750" in report and "Pairs scored 28, truncated pairs 1" in report
+    assert "cross-encoder's raw logits" in report and "| 0.50 |" not in report
+    assert "Elasticsearch `9.6.0`" not in report  # a semantic pool never touches the index
+    assert "Elasticsearch `9.6.0`" in render_markdown(strategy_results(run, "rerank_hyb_d10"))
+    cmp = compare_results(strategy_results(run, "semantic"), sem)
+    assert cmp["after"]["rerank"]["candidates"] == "semantic" and cmp["before"]["rerank"] is None
+    assert "| rerank | — | `cross-encoder/x` (raw_logit) over the semantic pool, depth 10; pool recall 0.750, mean inference 900.0 ms |" in render_comparison(cmp)
+
+    sweep = render_strategy_sweep(run, focus_ids=["q1"])
+    assert "| rerank_sem_d10 | cross-encoder over the semantic pool, depth 10 | 10.0 / — / 10.0 | 0.750 |" in sweep
+    assert "| rerank_hyb_d10 | cross-encoder over the hybrid pool, depth 10 | 10.0 / 7.5 / 14.0 | 0.750 |" in sweep
+    assert "## Candidate pool per in-corpus query (rerank blocks)" in sweep and "| query | type | rerank_sem_d10 | rerank_hyb_d10 |" in sweep
+    assert "| 10 · 1.00 · 3 → " in sweep
 
 
 def test_keyword_report_renders_without_a_threshold_grid_and_with_the_index_provenance() -> None:

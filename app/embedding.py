@@ -199,11 +199,19 @@ class ResolvedModel:
     downloaded: bool
 
 
-def resolve_model_dir(local_path: str | Path | None = None) -> ResolvedModel:
-    """Find the model files: an explicit local directory, `$EMBEDDING_MODEL_PATH`,
-    or the pinned revision in the Hugging Face cache (downloading it if absent).
-    This is the only function that may use the network."""
-    local_path = local_path or os.environ.get(config.EMBEDDING_MODEL_PATH_ENV)
+def resolve_model_dir(
+    local_path: str | Path | None = None,
+    *,
+    repo_id: str = config.EMBEDDING_MODEL_NAME,
+    revision: str = config.EMBEDDING_MODEL_REVISION,
+    files: Sequence[str] = config.EMBEDDING_MODEL_FILES,
+    path_env: str = config.EMBEDDING_MODEL_PATH_ENV,
+) -> ResolvedModel:
+    """Find the model files: an explicit local directory, `$<path_env>`, or the
+    pinned revision in the Hugging Face cache (downloading it if absent).
+    This is the only function that may use the network. The defaults name the
+    embedding model; app/reranker.py passes the cross-encoder's identity."""
+    local_path = local_path or os.environ.get(path_env)
     if local_path:
         path = Path(local_path)
         if not path.is_dir():
@@ -214,13 +222,13 @@ def resolve_model_dir(local_path: str | Path | None = None) -> ResolvedModel:
     from huggingface_hub.errors import LocalEntryNotFoundError
 
     kwargs: dict[str, Any] = {
-        "repo_id": config.EMBEDDING_MODEL_NAME,
-        "revision": config.EMBEDDING_MODEL_REVISION,
-        "allow_patterns": list(config.EMBEDDING_MODEL_FILES),
+        "repo_id": repo_id,
+        "revision": revision,
+        "allow_patterns": list(files),
     }
     try:
         cached = Path(snapshot_download(**kwargs, local_files_only=True))
-        if all((cached / name).is_file() for name in config.EMBEDDING_MODEL_FILES):
+        if all((cached / name).is_file() for name in files):
             return ResolvedModel(cached, "hub", False)
     except LocalEntryNotFoundError:
         pass  # not cached yet
@@ -228,8 +236,7 @@ def resolve_model_dir(local_path: str | Path | None = None) -> ResolvedModel:
         return ResolvedModel(Path(snapshot_download(**kwargs)), "hub", True)
     except Exception as exc:  # network, auth, offline mode, disk
         raise ModelLoadError(
-            f"could not obtain {config.EMBEDDING_MODEL_NAME}@{config.EMBEDDING_MODEL_REVISION}: "
-            f"{type(exc).__name__}: {exc}"
+            f"could not obtain {repo_id}@{revision}: {type(exc).__name__}: {exc}"
         ) from exc
 
 
