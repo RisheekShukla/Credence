@@ -230,12 +230,26 @@ class StoredDocumentModel(BaseModel):
     created_at: datetime
 
 
+class IndexingEventModel(BaseModel):
+    """The document's latest Elasticsearch indexing request (index_outbox row).
+    Written in the same transaction as the document; processed by a separate
+    worker (python -m app.outbox run), so a fresh ingest is always `pending`."""
+
+    event_id: int
+    status: str = Field(description="pending | processing | done | failed")
+    attempts: int
+
+
 class IngestResponse(StoredDocumentModel):
     created: bool = Field(description="False when an identical PDF was already stored.")
     note: str | None = Field(
         default=None,
         description="Set for duplicates: the existing document is returned unchanged, "
         "and whether the requested chunking config / model matched the stored ones.",
+    )
+    indexing: IndexingEventModel | None = Field(
+        default=None,
+        description="Keyword-index synchronization state of this document (None only for rows that predate the outbox and were never backfilled).",
     )
 
 

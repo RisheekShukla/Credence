@@ -62,7 +62,7 @@ def db_url_module(db_url: str) -> str:
     """Module-scoped: emptied once per module, for fixtures that ingest a
     corpus once and share it across the module's tests."""
     with psycopg.connect(db_url, autocommit=True) as conn:
-        conn.execute("TRUNCATE documents CASCADE")
+        conn.execute("TRUNCATE documents, index_outbox CASCADE")
     return db_url
 
 
@@ -74,7 +74,7 @@ def db_conn(db_url: str) -> Iterator[psycopg.Connection]:
 
     with psycopg.connect(db_url, row_factory=dict_row, autocommit=True) as conn:
         register_vector(conn)
-        conn.execute("TRUNCATE documents CASCADE")
+        conn.execute("TRUNCATE documents, index_outbox CASCADE")
         yield conn
 
 

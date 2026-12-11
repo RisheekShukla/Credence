@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import uuid
 from dataclasses import dataclass
@@ -34,6 +35,8 @@ from typing import Any, Protocol
 
 from app import config
 from app.db import load_dotenv
+
+log = logging.getLogger("credence.keyword_index")
 
 # --- Errors ------------------------------------------------------------------------------
 
@@ -209,7 +212,7 @@ def _wrap(exc: Exception) -> KeywordSearchError:
     from elasticsearch import ApiError, NotFoundError
 
     if isinstance(exc, NotFoundError):
-        return KeywordIndexMissingError("keyword index not found; run scripts/index_chunks.py")
+        return KeywordIndexMissingError("keyword index not found; start the outbox worker (python -m app.outbox run) and run backfill --all")
     if isinstance(exc, (EsConnectionError, ConnectionTimeout)):
         return KeywordSearchUnavailableError(f"elasticsearch unavailable: {exc.__class__.__name__}")
     if isinstance(exc, ApiError):
@@ -218,8 +221,10 @@ def _wrap(exc: Exception) -> KeywordSearchError:
 
 
 class KeywordIndex:
-    """One index on one client. `connect()` fails fast; `search()` and `count()`
-    translate client failures into KeywordSearchError subclasses."""
+    """One index on one client. `connect()` verifies the node but tolerates an
+    unreachable one (degraded start: `version` stays None until `verify()` or a
+    request succeeds); `search()` and `count()` translate client failures into
+    KeywordSearchError subclasses, so an outage is a 503 per request."""
 
     def __init__(self, client: SearchClient, index: str, url: str | None = None) -> None:
         self.client = client
@@ -227,6 +232,7 @@ class KeywordIndex:
         self.url = url
         self.version: str | None = None
         self.lucene_version: str | None = None
+        self.degraded_reason: str | None = None  # set when connect() could not reach the node
 
     @classmethod
     def connect(cls, url: str, index: str, timeout: float = config.ELASTICSEARCH_REQUEST_TIMEOUT_SECONDS) -> "KeywordIndex":
@@ -235,8 +241,13 @@ class KeywordIndex:
         client = Elasticsearch(url, request_timeout=timeout, max_retries=0, retry_on_timeout=False)
         me = cls(client, index, url)
         try:
-            me.verify()  # fail fast: wrong URL, node down
-        except KeywordSearchError:
+            me.verify()
+        except KeywordSearchUnavailableError as exc:
+            # Node down or not yet up: start anyway. Ingestion never needs Elasticsearch (the outbox
+            # worker indexes later) and /retrieval/keyword answers 503 until the node is back.
+            log.warning("elasticsearch at %s is not reachable (%s); keyword search answers 503 until it is", url, exc)
+            me.degraded_reason = str(exc)
+        except KeywordSearchError:  # anything else on info() is a configuration problem: fail fast
             client.close()
             raise
         return me
@@ -249,6 +260,7 @@ class KeywordIndex:
         version = info.get("version", {})
         self.version = version.get("number")
         self.lucene_version = version.get("lucene_version")
+        self.degraded_reason = None
         return info
 
     def close(self) -> None:

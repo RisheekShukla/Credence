@@ -242,7 +242,7 @@ def test_api_handles_losing_the_race_after_the_precheck(db_client: TestClient, m
     UNIQUE(sha256). The response must still be the existing row, created=false."""
     pdf = policy_pdf()
     first = post_pdf(db_client, "/documents/ingest", pdf).json()
-    monkeypatch.setattr(app.api, "_find_existing", lambda db, sha: None)
+    monkeypatch.setattr(app.api, "_find_existing", lambda db, sha: (None, None))
 
     body = post_pdf(db_client, "/documents/ingest", pdf).json()
 
