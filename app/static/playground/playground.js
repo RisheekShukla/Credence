@@ -8,6 +8,8 @@
  *             hybrid    POST /retrieval/hybrid   (Reciprocal Rank Fusion of both; candidate depth + k from the controls)
  *             rerank    POST /retrieval/rerank   (cross-encoder over the semantic or hybrid pool; pool + depth from the controls)
  *           -> one "run" {key, strategy, latencyMs, response | error} each
+ *   ask:    GET /rag/status (provider identity), POST /rag/answer -> the answer panel (status, answer,
+ *           evidence table with citations and quote checks, timings, token usage, verification)
  *   threshold slider: re-renders acceptance from the stored runs, no request.
  *
  * `state.runs` is a list rendered as side-by-side columns, each with its own
@@ -185,6 +187,95 @@
   }
   function showError(e) { const box = $("#error"); box.textContent = e.message || String(e); box.classList.remove("hidden"); }
   function hideError() { $("#error").classList.add("hidden"); }
+
+  // ───────────────────────── grounded answer (POST /rag/answer) ─────────────────────────
+  async function loadLLMStatus() {
+    try {
+      const s = await getJSON("/rag/status");
+      $("#llm-identity").textContent = s.configured ? `${s.provider} · ${s.model} · timeout ${s.timeout_seconds}s · budget ${s.context_budget_tokens} tok (×${s.safety_factor})` : "not configured (503)";
+      $("#ask").disabled = !s.configured;
+    } catch (e) { $("#llm-identity").textContent = `status unavailable: ${e.message.split("\n")[0]}`; }
+  }
+
+  async function askQuestion() {
+    const question = $("#query").value;
+    const ids = selectedDocumentIds();
+    const body = { question, top_k: parseInt($("#ask-topk").value, 10), strategy: $("#ask-strategy").value };
+    if (ids.length) body.document_ids = ids;  // never send []
+    $("#ask").disabled = true; $("#ask-status").textContent = "retrieving + generating…"; hideError();
+    const t0 = performance.now();
+    try {
+      const r = await fetch("/rag/answer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const payload = await r.json().catch(() => ({}));
+      if (!r.ok) throw apiError(r, payload);
+      renderAnswer(payload, performance.now() - t0);
+    } catch (e) {
+      $("#answer").classList.add("hidden");
+      showError(e);
+    } finally {
+      $("#ask").disabled = false; $("#ask-status").textContent = "";
+    }
+  }
+
+  function renderAnswer(res, browserMs) {
+    const box = $("#answer"); box.classList.remove("hidden");
+    const status = $("#answer-status");
+    status.textContent = res.status.replace("_", " ");
+    status.className = `pill ${res.status}`;
+    const gen = res.generation;
+    $("#answer-model").textContent = gen ? `${gen.provider} · ${gen.model} · finish ${gen.finish_reason}` : "model not called";
+    $("#answer-text").textContent = res.answer || "";
+    $("#answer-text").classList.toggle("hidden", !res.answer);
+    $("#answer-missing").textContent = res.missing_information ? `Missing information: ${res.missing_information}` : "";
+
+    const stats = $("#answer-stats"); stats.innerHTML = "";
+    const t = res.timings_ms;
+    stats.append(
+      stat("retrieval / context / generation (server ms)", `${t.retrieval.toFixed(0)} / ${t.context.toFixed(0)} / ${t.generation.toFixed(0)}`),
+      stat("slot wait · total · browser", `${t.generation_queue.toFixed(0)} · ${t.total.toFixed(0)} · ${browserMs.toFixed(0)} ms`),
+      stat("strategy · top_k · returned", `${res.retrieval.strategy} · ${res.retrieval.top_k} · ${res.retrieval.returned}`, res.retrieval.degraded),
+      stat("evidence included / omitted", `${res.context.included} / ${res.context.omitted}`, res.context.omitted > 0),
+      stat("estimated tokens / budget", `${res.context.estimate.total} / ${res.context.estimate.budget_tokens}`),
+    );
+    if (gen) {
+      const u = gen.usage;
+      stats.append(stat("tokens prompt / output / thoughts", `${u.prompt_tokens ?? "—"} / ${u.output_tokens ?? "—"} / ${u.thoughts_tokens ?? "—"}`));
+    }
+    if (res.verification) {
+      const v = res.verification;
+      stats.append(
+        stat("citations valid / invalid", `${v.citations_valid} / ${v.citations_invalid.length}`, v.citations_invalid.length > 0),
+        stat("inline refs / invalid", `${v.inline_references.length} / ${v.inline_invalid.length}`, v.inline_invalid.length > 0),
+        stat("quotes verified / checked", `${v.quotes_verified} / ${v.quotes_checked}`, v.quotes_unverified.length > 0),
+        stat("sources available / deleted", `${v.citations_resolved} / ${v.citations_unresolved.length}`, v.citations_unresolved.length > 0),
+        stat("downgraded", v.downgraded ? v.downgraded_reason : "no", v.downgraded),
+        stat("faithfulness", v.faithfulness, true),
+      );
+      $("#answer-verification").textContent = `model status: ${v.model_status}` + (v.fields_dropped.length ? ` · dropped: ${v.fields_dropped.join(", ")}` : "");
+    } else {
+      $("#answer-verification").textContent = "";
+    }
+
+    const citations = new Map(res.citations.map((c) => [c.evidence_id, c]));
+    const tbody = $("#answer-evidence"); tbody.innerHTML = "";
+    for (const e of res.evidence) {
+      const c = e.evidence_id ? citations.get(e.evidence_id) : null;
+      const tr = el("tr");
+      if (c) tr.className = "cited";
+      if (!e.included) tr.className = "omitted";
+      tr.append(
+        el("td", "mono", e.evidence_id || `— (${e.omitted_reason})`), el("td", "", e.rank), el("td", "mono", e.score.toFixed(3)),
+        el("td", "mono", e.document.filename || "(no filename)"), el("td", "", e.headings.length ? e.headings[e.headings.length - 1] : "—"),
+        el("td", "", e.page_start === e.page_end ? e.page_start : `${e.page_start}–${e.page_end}`), el("td", "mono", `${e.token_count} (${e.estimated_tokens})`),
+        el("td", c ? "found" : "", c ? `${c.source}${c.resolved ? " · available" : " · DELETED, unresolved"}` : ""),
+        el("td", "small", c && c.quote ? `“${c.quote}” ${c.quote_verified === null ? "" : c.quote_verified ? "✓ in chunk" : "✗ not found"}` : ""),
+      );
+      tbody.append(tr);
+    }
+  }
+
+  $("#ask").addEventListener("click", askQuestion);
+  loadLLMStatus();
 
   // ───────────────────────── rendering ─────────────────────────
   function isExpected(hit) {

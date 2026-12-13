@@ -23,3 +23,9 @@ pgvector==0.5.1
 # Keyword retrieval (Phase 8). Official client, same major.minor as the node
 # (docker-compose.yml: elasticsearch:9.6.0). Pulls in elastic-transport/urllib3.
 elasticsearch==9.6.0
+
+# Grounded answer generation (Phase 12). Official Gemini SDK; the only module
+# that imports it is app/llm_gemini.py (provider-independent interface in
+# app/llm.py). Timeouts are milliseconds and the SDK retries 5x by default:
+# both are set explicitly in the adapter.
+google-genai==3.9.0

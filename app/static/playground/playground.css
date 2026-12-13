@@ -44,6 +44,17 @@ button.link:hover { text-decoration: underline; }
 .card.bm25 .scorefill { background: #7c3aed; }
 .card.rrf .scorefill { background: #0f766e; }
 .card.logit .scorefill { background: #b45309; }
+.ask { border-top: 1px dashed var(--border); padding-top: 10px; }
+.ask .row { margin-bottom: 6px; } .ask .row select, .ask .row input[type=number] { width: 100%; }
+.answer { margin-bottom: 12px; }
+.answer-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.answer-text { margin: 4px 0 8px; font-size: 14px; line-height: 1.55; white-space: pre-wrap; }
+.pill.answered { background: #dcfce7; color: #166534; }
+.pill.partially_answered { background: #fef3c7; color: #92400e; }
+.pill.insufficient_evidence { background: #fee2e2; color: #991b1b; }
+.answer .diagnostics { margin: 8px 0; }
+.compare-table tr.cited td { background: #f0fdf4; }
+.compare-table tr.omitted td { color: var(--muted); font-style: italic; }
 .contrib.warn { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
 .hybrid-params { margin-top: 4px; } .hybrid-params input[type=number] { width: 100%; }
 .contribs { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 0; }

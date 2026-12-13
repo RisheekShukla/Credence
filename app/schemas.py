@@ -10,6 +10,8 @@ from app.config import (
     HYBRID_DEFAULT_CANDIDATE_DEPTH,
     HYBRID_MAX_CANDIDATE_DEPTH,
     QUERY_MAX_CHARS,
+    RAG_DEFAULT_TOP_K,
+    RAG_MAX_TOP_K,
     RERANK_DEFAULT_CANDIDATE_DEPTH,
     RERANK_MAX_CANDIDATE_DEPTH,
     RRF_DEFAULT_K,
@@ -603,3 +605,157 @@ class RerankerInfoResponse(BaseModel):
     model: RerankerIdentityModel
     limits: RerankerLimitsModel
     inference: InferenceStatsModel = Field(description="The inference gate is shared with the embedding model.")
+
+
+# --- Grounded answers (Phase 12: POST /rag/answer) --------------------------------------------------
+
+RetrievalStrategy = Literal["semantic", "hybrid", "rerank"]
+AnswerStatusLiteral = Literal["answered", "partially_answered", "insufficient_evidence"]
+
+
+class AnswerRequest(BaseModel):
+    question: str = Field(max_length=QUERY_MAX_CHARS, description="The user's question. Blank is rejected. Passed to retrieval as the query.")
+    top_k: int = Field(default=RAG_DEFAULT_TOP_K, ge=1, le=RAG_MAX_TOP_K, description="Chunks retrieved as candidate evidence.")
+    strategy: RetrievalStrategy = Field(
+        default="semantic",
+        description="First stage: semantic (default, POST /retrieval/search), hybrid (RRF of semantic + keyword, degradable), "
+        "or rerank (cross-encoder over the semantic pool at the default depth).",
+    )
+    document_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=SEARCH_MAX_DOCUMENT_IDS,
+                                            description="Restrict retrieval to these documents; an empty list is rejected.")
+
+
+class CitationDocumentModel(BaseModel):
+    filename: str | None
+    sha256: str
+
+
+class CitationModel(BaseModel):
+    evidence_id: str
+    chunk_id: UUID
+    document_id: UUID
+    index: int = Field(description="chunk_index within the document.")
+    rank: int = Field(description="Retrieval rank of the cited chunk.")
+    score: float = Field(description="The retrieval strategy's score for the cited chunk (cosine, RRF or logit).")
+    document: CitationDocumentModel | None = Field(description="Authoritative metadata read from PostgreSQL after generation; null if the document was deleted meanwhile.")
+    page_start: int
+    page_end: int
+    headings: list[str]
+    quote: str | None = Field(description="The model's verbatim excerpt, if it gave one.")
+    quote_verified: bool | None = Field(description="True if the quote occurs in the cited chunk's text (whitespace/case normalized); null without a quote. Not a faithfulness check.")
+    source: Literal["structured", "inline", "both"] = Field(description="Where the model referenced this evidence: the citations list, the answer text, or both.")
+    resolved: bool = Field(description="False if the chunk no longer exists in PostgreSQL (deleted during generation); the evidence shown to the model is still described.")
+
+
+class VerificationModel(BaseModel):
+    model_status: AnswerStatusLiteral = Field(description="The status the model returned, before validation.")
+    citations_supplied: int
+    citations_valid: int
+    citations_invalid: list[str]
+    inline_references: list[str]
+    inline_invalid: list[str]
+    quotes_checked: int
+    quotes_verified: int
+    quotes_unverified: list[str]
+    downgraded: bool = Field(description="True when validation replaced the model's status with insufficient_evidence.")
+    downgraded_reason: str | None
+    fields_dropped: list[str]
+    citations_resolved: int = Field(description="Citations whose chunk still exists in PostgreSQL: document, pages and headings come from the database.")
+    citations_unresolved: list[str] = Field(description="Evidence ids whose chunk was deleted between retrieval and resolution. The citation is still returned, described from the evidence the model saw, with resolved=false and document=null; it is not a currently available source.")
+    faithfulness: Literal["not_verified"] = Field(description="Whether the answer's claims follow from the evidence is NOT checked in this phase.")
+
+
+class EvidenceSummaryModel(BaseModel):
+    evidence_id: str | None = Field(description="E<n> for chunks shown to the model; null for retrieved chunks left out of the context.")
+    chunk_id: UUID
+    document_id: UUID
+    index: int
+    rank: int
+    score: float
+    document: SearchDocumentModel
+    page_start: int
+    page_end: int
+    headings: list[str]
+    token_count: int = Field(description="Stored embedding-tokenizer count of the chunk text.")
+    estimated_tokens: int = Field(description="Generation-model estimate for the block incl. metadata, safety factor applied.")
+    included: bool
+    cited: bool
+    omitted_reason: str | None
+
+
+class ContextBudgetModel(BaseModel):
+    budget_tokens: int
+    safety_factor: float
+    system: int
+    question: int
+    evidence: int
+    output_allowance: int
+    total: int = Field(description="Estimated prompt + output tokens; an estimate, not a guaranteed limit.")
+
+
+class ContextModel(BaseModel):
+    retrieved: int
+    included: int
+    omitted: int
+    estimate: ContextBudgetModel
+
+
+class RetrievalSummaryModel(BaseModel):
+    strategy: RetrievalStrategy
+    top_k: int
+    returned: int
+    degraded: bool = Field(description="hybrid/rerank-with-hybrid only: keyword side unavailable, semantic-only candidates.")
+    query_token_count: int | None
+
+
+class UsageModel(BaseModel):
+    prompt_tokens: int | None
+    output_tokens: int | None
+    thoughts_tokens: int | None
+    total_tokens: int | None
+
+
+class GenerationModel(BaseModel):
+    provider: str
+    model: str
+    finish_reason: str
+    usage: UsageModel
+    latency_ms: float
+
+
+class TimingsModel(BaseModel):
+    retrieval: float
+    context: float
+    generation_queue: float = Field(description="Wait for one of the bounded provider slots.")
+    generation: float
+    verification: float
+    total: float
+
+
+class AnswerResponse(BaseModel):
+    question: str
+    status: AnswerStatusLiteral
+    answer: str | None
+    citations: list[CitationModel]
+    missing_information: str | None
+    verification: VerificationModel | None = Field(description="Null when no generation happened (empty context).")
+    evidence: list[EvidenceSummaryModel]
+    context: ContextModel
+    retrieval: RetrievalSummaryModel
+    generation: GenerationModel | None = Field(description="Null when the model was not called (no evidence fit the budget).")
+    timings_ms: TimingsModel
+
+
+class LLMStatusResponse(BaseModel):
+    configured: bool
+    provider: str | None
+    model: str | None
+    timeout_seconds: float | None
+    retries: int | None
+    max_concurrent_requests: int
+    in_flight: int
+    context_budget_tokens: int
+    safety_factor: float
+    max_output_tokens: int
+    default_top_k: int
+    max_top_k: int

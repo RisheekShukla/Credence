@@ -81,11 +81,36 @@
       <span id="status" class="status"></span>
     </section>
 
+    <section class="ask">
+      <div class="label-row">
+        <label class="label">Grounded answer <span class="muted">(POST /rag/answer)</span></label>
+        <span id="llm-identity" class="muted tiny mono">checking provider…</span>
+      </div>
+      <div class="row">
+        <div class="grow"><label class="label tiny" for="ask-strategy">retrieval strategy</label>
+          <select id="ask-strategy"><option value="semantic" selected>semantic (default)</option><option value="hybrid">hybrid RRF</option><option value="rerank">rerank (semantic pool, depth 10)</option></select></div>
+        <div><label class="label tiny" for="ask-topk">top_k <span class="muted">(1–10)</span></label><input id="ask-topk" type="number" min="1" max="10" value="5"></div>
+      </div>
+      <button id="ask" class="primary" type="button">Ask</button>
+      <span id="ask-status" class="status"></span>
+      <div class="muted tiny">Uses the question above and the document filter. The model sees only the retrieved chunks; citations are validated against them and faithfulness is not verified.</div>
+    </section>
+
     <section id="error" class="error hidden"></section>
   </aside>
 
   <!-- ───── right: diagnostics + results ───── -->
   <section class="results-area">
+    <div id="answer" class="panel answer hidden">
+      <div class="answer-head"><span id="answer-status" class="pill"></span> <span id="answer-model" class="muted tiny mono"></span></div>
+      <p id="answer-text" class="answer-text"></p>
+      <div id="answer-missing" class="muted small"></div>
+      <div id="answer-stats" class="diagnostics"></div>
+      <div class="label">Evidence shown to the model</div>
+      <table class="compare-table"><thead><tr><th>id</th><th>rank</th><th>score</th><th>document</th><th>section</th><th>pages</th><th>tokens (est.)</th><th>cited</th><th>quote</th></tr></thead><tbody id="answer-evidence"></tbody></table>
+      <div id="answer-verification" class="muted tiny mono"></div>
+    </div>
+
     <div id="diagnostics" class="panel diagnostics hidden">
       <!-- one .run-diagnostics block per retrieval strategy run; one strategy today -->
     </div>

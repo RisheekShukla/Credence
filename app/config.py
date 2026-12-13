@@ -288,3 +288,50 @@ the semantic top-N (candidates=semantic) or the union of the semantic and the
 keyword top-N (candidates=hybrid, at most 2N pairs). Measured cost on this CPU:
 roughly 80-90 ms per 400-token pair, so depth 50 on a hybrid pool (<= 100 pairs)
 is several seconds. top_k slices the reranked pool and never fetches deeper."""
+
+# --- Grounded answer generation (Phase 12: POST /rag/answer) --------------------------------------
+
+LLM_PROVIDER_ENV: Final[str] = "LLM_PROVIDER"
+"""Which provider the provider-independent LLM interface (app/llm.py) uses:
+"gemini" (default) or "none" to start without generation (POST /rag/answer then
+answers 503 llm_unavailable). Only the adapter module imports the vendor SDK."""
+
+LLM_DEFAULT_PROVIDER: Final[str] = "gemini"
+
+GEMINI_API_KEY_ENV: Final[str] = "GEMINI_API_KEY"
+"""Read once at startup (environment, then .env), handed to the SDK client and
+never stored anywhere else: not in app.state, not in logs, not in any response.
+Unset = the service starts without generation (503 per request)."""
+
+GEMINI_MODEL_ENV: Final[str] = "GEMINI_MODEL"
+GEMINI_DEFAULT_MODEL: Final[str] = "gemini-3.5-flash-lite"
+
+LLM_TIMEOUT_SECONDS: Final[float] = 30.0
+"""Per-request provider timeout. The google-genai SDK takes milliseconds
+(HttpOptions.timeout); the adapter converts and sets retry attempts to 1, so a
+slow provider surfaces as 504 llm_timeout after exactly one attempt."""
+
+LLM_MAX_CONCURRENT_REQUESTS: Final[int] = 2
+"""Provider calls in flight at once (asyncio semaphore in the handler). Beyond
+that, requests wait; the wait is reported as timings_ms.generation_queue."""
+
+LLM_MAX_OUTPUT_TOKENS: Final[int] = 1024
+"""Output allowance: the model is capped here, and the same number is reserved
+in the context budget so a long answer still fits the model's window."""
+
+RAG_DEFAULT_TOP_K: Final[int] = 5
+RAG_MAX_TOP_K: Final[int] = 10
+"""Chunks retrieved as candidate evidence (semantic default per review)."""
+
+RAG_CONTEXT_TOKEN_BUDGET: Final[int] = 6000
+"""ESTIMATED generation-model tokens for the whole prompt: system instruction,
+evidence blocks (metadata + text), question and the output allowance. It is a
+planning estimate, not a guaranteed hard limit: the estimate is the embedding
+tokenizer's stored chunk token counts (or chars / 4 for other text) multiplied
+by RAG_TOKEN_SAFETY_FACTOR, because the generation model's tokenizer differs
+and an exact count would cost one extra provider round trip per request. The
+provider's real prompt_token_count is reported in every response so the
+factor can be calibrated. Evidence is added in rank order and stops at the
+first chunk that does not fit; nothing is silently dropped."""
+
+RAG_TOKEN_SAFETY_FACTOR: Final[float] = 1.3

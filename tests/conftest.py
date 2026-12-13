@@ -5,10 +5,11 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import RERANKER_ENABLED_ENV
+from app.config import LLM_PROVIDER_ENV, RERANKER_ENABLED_ENV
 from app.db import apply_migrations, database_name, load_dotenv
 from app.main import create_app
 from tests.fake_embedding import fake_model
+from tests.fake_llm import FakeLLM
 from tests.fake_reranker import fake_reranker
 
 TEST_DATABASE_URL_ENV = "TEST_DATABASE_URL"
@@ -23,16 +24,19 @@ def pytest_configure(config) -> None:
     # naming a reranker_loader. Tests that want the real reranker pass
     # RerankerModel.load explicitly; tests of the endpoint pass a fake.
     os.environ[RERANKER_ENABLED_ENV] = "false"
+    # Likewise the default LLM loader would read GEMINI_API_KEY from .env and build a
+    # Gemini client; tests inject a scripted FakeLLM or None instead.
+    os.environ[LLM_PROVIDER_ENV] = "none"
 
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    """App with an in-memory fake embedding model, a fake reranker and no
-    database: offline, no torch. The fake embedder has the real model's
+    """App with an in-memory fake embedding model, a fake reranker, a scripted
+    fake LLM (no responses queued) and no database: offline, no torch. The fake embedder has the real model's
     512-token limit so default chunking configs are valid, but an 8-dimensional
     output and a ~40-word vocabulary."""
     app = create_app(model_loader=lambda: fake_model(max_tokens=512)[0], database=None, elasticsearch=None,
-                     reranker_loader=lambda: fake_reranker()[0])
+                     reranker_loader=lambda: fake_reranker()[0], llm_loader=lambda: FakeLLM())
     with TestClient(app, client=LOOPBACK_CLIENT) as test_client:
         yield test_client
 

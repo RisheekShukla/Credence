@@ -4,6 +4,7 @@ Run with a single Uvicorn worker: the embedding model lives in this process
 and the inference gate is per process.
 """
 
+import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
@@ -15,6 +16,7 @@ from app.api import router
 from app.config import (
     INFERENCE_MAX_WAITING,
     INFERENCE_WAIT_TIMEOUT_SECONDS,
+    LLM_MAX_CONCURRENT_REQUESTS,
     MAX_REQUEST_BYTES,
 )
 from app.db import Database, database_url
@@ -22,6 +24,7 @@ from app.embedding import EmbeddingModel
 from app.errors import register_exception_handlers
 from app.inference import InferenceGate
 from app.keyword_index import KeywordIndex, elasticsearch_index, elasticsearch_url
+from app.llm import LLMClient, load_llm_if_configured
 from app.limits import BodySizeLimitMiddleware
 from app.reranker import RerankerModel
 
@@ -35,6 +38,7 @@ def create_app(
     database: str | None | object = FROM_ENV,
     elasticsearch: str | None | KeywordIndex | object = FROM_ENV,
     reranker_loader: Callable[[], RerankerModel | None] = RerankerModel.load_if_enabled,
+    llm_loader: Callable[[], LLMClient | None] = load_llm_if_configured,
 ) -> FastAPI:
     """`model_loader` runs once at startup (lifespan). It is a parameter so tests
     can supply an in-memory fake instead of loading torch and the real model.
@@ -43,6 +47,11 @@ def create_app(
     without reranking (the default reads RERANKER_ENABLED; POST /retrieval/rerank
     then answers 503 reranker_unavailable). Like the embedder it is loaded at
     startup and fails fast; tests pass a fake or `lambda: None`.
+
+    `llm_loader` returns the generation client for POST /rag/answer, or None for
+    a service without generation (the default reads LLM_PROVIDER / GEMINI_API_KEY;
+    unset → 503 llm_unavailable per request, nothing else changes). Tests pass a
+    scripted fake; the vendor SDK is imported only by the Gemini adapter.
 
     `database`: a connection URL, or FROM_ENV (default) to read DATABASE_URL at
     startup and fail fast when it is missing or unreachable. Tests of the
@@ -62,6 +71,9 @@ def create_app(
         # does not start. A half-working service would hide a misconfiguration.
         app.state.embedder = model_loader()
         app.state.reranker = reranker_loader()  # None = reranking disabled; the gate below is shared by both models
+        app.state.llm = llm_loader()  # None = no answer generation; the key stays inside the adapter's SDK client
+        app.state.llm_slots = asyncio.Semaphore(LLM_MAX_CONCURRENT_REQUESTS)
+        app.state.llm_in_flight = 0
         app.state.gate = inference_gate or InferenceGate(
             INFERENCE_MAX_WAITING, INFERENCE_WAIT_TIMEOUT_SECONDS
         )
