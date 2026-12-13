@@ -142,10 +142,33 @@ async def _handle_reranker_error(_: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(status_code=status, content=error_payload(code, message), headers=headers)
 
 
+_LLM_MESSAGES = {
+    "llm_unavailable": "Answer generation is not configured (no LLM provider or API key).",
+    "llm_quota_exceeded": "The LLM provider is rate-limiting or out of quota; retry later.",
+    "llm_timeout": "The LLM provider did not answer in time.",
+    "llm_provider_error": "The LLM provider failed.",
+    "llm_blocked": "The LLM provider returned no usable answer.",
+    "llm_truncated_output": "The LLM answer was cut off before it was complete.",
+    "llm_invalid_response": "The LLM answer was not in the expected format.",
+}
+
+
+async def _handle_llm_error(_: Request, exc: Exception) -> JSONResponse:
+    # Every message is a fixed sentence chosen by the error code: the exception's
+    # own message (which may quote provider detail) stays server-side, and no
+    # prompt text or credential can reach the client.
+    status = getattr(exc, "status_code", 500)
+    code = getattr(exc, "code", "llm_error")
+    message = _LLM_MESSAGES.get(code, "Internal answer generation error.")
+    headers = {"Retry-After": "30"} if code == "llm_quota_exceeded" else ({"Retry-After": "1"} if status == 503 else None)
+    return JSONResponse(status_code=status, content=error_payload(code, message), headers=headers)
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     from app.db import DatabaseError  # local: keeps app.errors import-light
     from app.embedding import EmbeddingError  # local: keeps app.errors free of numpy
     from app.keyword_index import KeywordSearchError
+    from app.llm import LLMError
     from app.reranker import RerankerError
 
     app.add_exception_handler(IngestionError, _handle_ingestion_error)
@@ -154,6 +177,7 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(DatabaseError, _handle_database_error)
     app.add_exception_handler(KeywordSearchError, _handle_keyword_search_error)
     app.add_exception_handler(RerankerError, _handle_reranker_error)
+    app.add_exception_handler(LLMError, _handle_llm_error)
 
 
 class InvalidChunkingConfigError(IngestionError, ValueError):

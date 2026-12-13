@@ -1090,3 +1090,220 @@ async def reranker_info(request: Request) -> RerankerInfoResponse:
                                    default_candidate_depth=RERANK_DEFAULT_CANDIDATE_DEPTH, max_candidate_depth=RERANK_MAX_CANDIDATE_DEPTH),
         inference=InferenceStatsModel(max_waiting=gate.max_waiting, wait_timeout_seconds=gate.wait_timeout, **gate.stats),
     )
+
+
+# --- Grounded answers (Phase 12): retrieval -> evidence -> LLM -> validated, cited answer -------------------------
+
+from app.config import (  # noqa: E402  (kept next to the feature for readability)
+    LLM_MAX_CONCURRENT_REQUESTS,
+    LLM_MAX_OUTPUT_TOKENS,
+    RAG_CONTEXT_TOKEN_BUDGET,
+    RAG_DEFAULT_TOP_K,
+    RAG_MAX_TOP_K,
+    RAG_TOKEN_SAFETY_FACTOR,
+)
+import functools  # noqa: E402
+
+from app.llm import LLMClient, LLMResult, LLMUnavailableError, PromptParts  # noqa: E402
+from app.rag import OUTPUT_SCHEMA, ContextPlan, ValidatedAnswer, build_context, build_prompt, parse_generated, system_instruction, validate_answer  # noqa: E402
+from app.repository import fetch_chunks_by_ids  # noqa: E402
+from app.schemas import (  # noqa: E402
+    AnswerRequest,
+    AnswerResponse,
+    CitationDocumentModel,
+    CitationModel,
+    ContextBudgetModel,
+    ContextModel,
+    EvidenceSummaryModel,
+    GenerationModel,
+    HybridSearchRequest,
+    LLMStatusResponse,
+    RerankRequest,
+    RetrievalSummaryModel,
+    TimingsModel,
+    UsageModel,
+    VerificationModel,
+)
+
+_RAG_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
+    422: {"model": ErrorResponse, "description": "empty_query, query_too_long, rerank_query_too_long, unknown_document_ids or validation error."},
+    502: {"model": ErrorResponse, "description": "llm_provider_error, llm_blocked, llm_truncated_output, llm_invalid_response."},
+    503: {"model": ErrorResponse, "description": "llm_unavailable (no provider / key), llm_quota_exceeded, database or retrieval dependency unavailable."},
+    504: {"model": ErrorResponse, "description": "llm_timeout."},
+}
+
+
+def _llm(request: Request) -> LLMClient:
+    llm = request.app.state.llm
+    if llm is None:
+        raise LLMUnavailableError("no LLM provider configured (LLM_PROVIDER=none or no API key)")
+    return llm
+
+
+async def _retrieve_for_answer(request: Request, body: AnswerRequest):
+    """Reuse the retrieval endpoints' own handlers (same validation, contracts
+    and errors; no HTTP hop). Returns (hits as dicts, degraded, query_token_count)."""
+    if body.strategy == "semantic":
+        r = await retrieval_search(request, SearchRequest(query=body.question, top_k=body.top_k, document_ids=body.document_ids))
+        return [h.model_dump(mode="json") for h in r.results], False, r.query_token_count
+    if body.strategy == "hybrid":
+        r = await retrieval_hybrid(request, HybridSearchRequest(query=body.question, top_k=body.top_k, document_ids=body.document_ids))
+        return [h.model_dump(mode="json") for h in r.results], r.degraded, r.strategies["semantic"].query_token_count
+    r = await retrieval_rerank(request, RerankRequest(query=body.question, top_k=body.top_k, document_ids=body.document_ids, candidates="semantic"))
+    return [h.model_dump(mode="json") for h in r.results], r.degraded, r.candidates.semantic.query_token_count
+
+
+def _evidence_summaries(hits: list[dict], plan: ContextPlan, cited: set[str]) -> list[EvidenceSummaryModel]:
+    included = {e.chunk_id: e for e in plan.included}
+    omitted = {o.chunk_id: o for o in plan.omitted}
+    out = []
+    for h in sorted(hits, key=lambda x: x["rank"]):
+        cid = str(h["chunk_id"])
+        e, o = included.get(cid), omitted.get(cid)
+        out.append(EvidenceSummaryModel(
+            evidence_id=e.evidence_id if e else None, chunk_id=h["chunk_id"], document_id=h["document_id"], index=h["index"], rank=h["rank"],
+            score=h["score"], document=h["document"], page_start=h["page_start"], page_end=h["page_end"],
+            headings=[x["text"] for x in h["heuristic_headings"]], token_count=h["token_count"],
+            estimated_tokens=e.estimated_tokens if e else (o.estimated_tokens if o else 0), included=e is not None,
+            cited=bool(e and e.evidence_id in cited), omitted_reason=o.reason if o else None,
+        ))
+    return out
+
+
+def _context_model(hits: list[dict], plan: ContextPlan) -> ContextModel:
+    return ContextModel(retrieved=len(hits), included=len(plan.included), omitted=len(plan.omitted), estimate=ContextBudgetModel(**plan.estimate.as_dict()))
+
+
+@router.post("/rag/answer", response_model=AnswerResponse, responses=_RAG_ERROR_RESPONSES)
+async def rag_answer(request: Request, body: AnswerRequest) -> AnswerResponse:
+    """Answer a question from retrieved evidence only.
+
+    1. Retrieve top_k chunks with the chosen strategy (the endpoints' own code).
+    2. Build the evidence context under the ESTIMATED token budget (rank order,
+       stop at the first chunk that does not fit). No evidence → return
+       insufficient_evidence WITHOUT calling the model.
+    3. Call the provider in a worker thread, inside a bounded number of slots,
+       holding no database connection and no inference-gate slot.
+    4. Parse the JSON, validate every citation (structured and inline) against
+       the evidence ids that were supplied, check quotes, apply the status rules
+       (app/rag.py: validate_answer), then read the cited chunks' authoritative
+       metadata from PostgreSQL (a chunk deleted meanwhile is reported, not
+       invented). Faithfulness of the answer's claims is NOT verified."""
+    if not body.question.strip():
+        raise EmptyQueryError("Question is empty.")
+    llm = _llm(request)  # cheap check before any retrieval work
+    t0 = time.perf_counter()
+
+    hits, degraded, query_tokens = await _retrieve_for_answer(request, body)
+    t_retrieved = time.perf_counter()
+    retrieval = RetrievalSummaryModel(strategy=body.strategy, top_k=body.top_k, returned=len(hits), degraded=degraded, query_token_count=query_tokens)
+
+    plan = build_context(hits, question=body.question, system=system_instruction("0" * 16))
+    prompt = build_prompt(plan, body.question)
+    t_context = time.perf_counter()
+
+    def timings(**kw: float) -> TimingsModel:
+        return TimingsModel(retrieval=(t_retrieved - t0) * 1000, context=(t_context - t_retrieved) * 1000, total=(time.perf_counter() - t0) * 1000,
+                            **{k: kw.get(k, 0.0) for k in ("generation_queue", "generation", "verification")})
+
+    if not plan.included:  # empty retrieval, or nothing fits the budget: the model is never called
+        return AnswerResponse(
+            question=body.question, status="insufficient_evidence", answer=None, citations=[],
+            missing_information="No evidence was retrieved for this question." if not hits else "The retrieved evidence does not fit the context budget.",
+            verification=None, evidence=_evidence_summaries(hits, plan, set()), context=_context_model(hits, plan), retrieval=retrieval,
+            generation=None, timings_ms=timings(),
+        )
+
+    # Generation: bounded concurrency, worker thread, no connection, no gate.
+    t_queue = time.perf_counter()
+    result, queue_ms = await generate_bounded(request.app.state, llm, prompt)
+    t_generated = time.perf_counter()
+
+    validated: ValidatedAnswer = validate_answer(parse_generated(result.text), plan)
+    cited_ids = {c.evidence_id for c in validated.citations}
+    by_id = {e.evidence_id: e for e in plan.included}
+
+    # Authoritative metadata for the cited chunks, from the database (short read); the evidence shown to the model stays the reference.
+    stored = {}
+    if cited_ids:
+        db = _database(request)
+
+        def read():
+            with db.connection() as conn:
+                return fetch_chunks_by_ids(conn, [uuid.UUID(by_id[i].chunk_id) for i in cited_ids])
+
+        stored = await run_in_threadpool(read)
+    citations = []
+    unresolved: list[str] = []
+    for c in validated.citations:
+        e = by_id[c.evidence_id]
+        row = stored.get(uuid.UUID(e.chunk_id))
+        if row is None:
+            unresolved.append(c.evidence_id)
+        citations.append(CitationModel(
+            evidence_id=c.evidence_id, chunk_id=e.chunk_id, document_id=e.document_id, index=next(h["index"] for h in hits if str(h["chunk_id"]) == e.chunk_id),
+            rank=e.rank, score=e.score, document=CitationDocumentModel(filename=row.filename, sha256=row.sha256) if row else None,
+            page_start=row.page_start if row else e.page_start, page_end=row.page_end if row else e.page_end,
+            headings=[h["text"] for h in row.headings] if row else list(e.headings),
+            quote=c.quote, quote_verified=c.quote_verified, source=c.source, resolved=row is not None,
+        ))
+    t_verified = time.perf_counter()
+
+    v = validated.verification
+    return AnswerResponse(
+        question=body.question, status=validated.status, answer=validated.answer, citations=citations,
+        missing_information=validated.missing_information,
+        verification=VerificationModel(**{k: getattr(v, k) for k in VerificationModel.model_fields if hasattr(v, k)},
+                                       citations_resolved=len(citations) - len(unresolved), citations_unresolved=unresolved),
+        evidence=_evidence_summaries(hits, plan, cited_ids), context=_context_model(hits, plan), retrieval=retrieval,
+        generation=GenerationModel(provider=llm.identity.provider, model=result.model, finish_reason=result.finish_reason,
+                                   usage=UsageModel(**vars(result.usage)), latency_ms=result.latency_ms),
+        timings_ms=timings(generation_queue=queue_ms, generation=(t_generated - t_queue) * 1000 - queue_ms, verification=(t_verified - t_generated) * 1000),
+    )
+
+
+async def generate_bounded(state, llm: LLMClient, prompt: PromptParts) -> tuple[LLMResult, float]:
+    """Run the synchronous provider call in a worker thread while holding one of
+    the `LLM_MAX_CONCURRENT_REQUESTS` slots. Returns (result, queue wait in ms).
+
+    Cancellation safety: a synchronous provider call cannot be interrupted, so a
+    cancelled request must not hand its slot to the next request while the
+    thread is still talking to the provider (otherwise a third call could run
+    under a limit of two). The slot and the in-flight counter are therefore
+    released by a done-callback of the thread's future, i.e. only when the
+    thread has returned, and the await is shielded so cancelling the request
+    cannot cancel that future. The cancelled request raises CancelledError at
+    once; the thread finishes on its own and its result is dropped. This is the
+    asyncio counterpart of the InferenceGate rule (acquire and release inside
+    the worker thread). Note: `anyio.to_thread.run_sync(abandon_on_cancel=False)`
+    does NOT give this guarantee against a native `task.cancel()`
+    (tests/test_rag_cancellation.py), which is why the callback is used."""
+    slots: asyncio.Semaphore = state.llm_slots
+    t_queue = time.perf_counter()
+    await slots.acquire()  # cancelled while waiting → nothing acquired, nothing to release
+    queue_ms = (time.perf_counter() - t_queue) * 1000
+    state.llm_in_flight += 1
+    work = functools.partial(llm.generate, prompt, response_schema=OUTPUT_SCHEMA, max_output_tokens=LLM_MAX_OUTPUT_TOKENS)
+    future = asyncio.get_running_loop().run_in_executor(None, work)
+
+    def release(_done: asyncio.Future) -> None:
+        state.llm_in_flight -= 1
+        slots.release()
+
+    future.add_done_callback(release)
+    result = await asyncio.shield(future)
+    return result, queue_ms
+
+
+@router.get("/rag/status", response_model=LLMStatusResponse, responses={503: {"model": ErrorResponse}})
+async def rag_status(request: Request) -> LLMStatusResponse:
+    """Provider, model and limits of answer generation. Never the API key."""
+    llm = request.app.state.llm
+    ident = llm.identity if llm is not None else None
+    return LLMStatusResponse(
+        configured=llm is not None, provider=ident.provider if ident else None, model=ident.model if ident else None,
+        timeout_seconds=ident.timeout_seconds if ident else None, retries=ident.retries if ident else None,
+        max_concurrent_requests=LLM_MAX_CONCURRENT_REQUESTS, in_flight=request.app.state.llm_in_flight,
+        context_budget_tokens=RAG_CONTEXT_TOKEN_BUDGET, safety_factor=RAG_TOKEN_SAFETY_FACTOR, max_output_tokens=LLM_MAX_OUTPUT_TOKENS,
+        default_top_k=RAG_DEFAULT_TOP_K, max_top_k=RAG_MAX_TOP_K,
+    )
