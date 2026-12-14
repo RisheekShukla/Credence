@@ -623,6 +623,8 @@ class AnswerRequest(BaseModel):
     )
     document_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=SEARCH_MAX_DOCUMENT_IDS,
                                             description="Restrict retrieval to these documents; an empty list is rejected.")
+    include_evidence_text: bool = Field(default=False, description="Return the chunk text of every retrieved chunk in evidence[].text "
+                                        "(the exact text shown to the model for included chunks). Off by default: evaluation tooling only.")
 
 
 class CitationDocumentModel(BaseModel):
@@ -681,6 +683,7 @@ class EvidenceSummaryModel(BaseModel):
     included: bool
     cited: bool
     omitted_reason: str | None
+    text: str | None = Field(default=None, description="Chunk text, only when include_evidence_text was requested; null otherwise.")
 
 
 class ContextBudgetModel(BaseModel):

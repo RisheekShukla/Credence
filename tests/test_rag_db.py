@@ -97,6 +97,11 @@ def test_answer_is_grounded_in_the_semantic_top_k_and_citations_are_resolved_fro
     assert body["generation"]["provider"] == "fake" and body["generation"]["usage"]["prompt_tokens"] > 100 and body["generation"]["finish_reason"] == "STOP"
     t = body["timings_ms"]
     assert t["total"] >= t["retrieval"] + t["context"] + t["generation"] and t["generation_queue"] >= 0
+    assert all(e["text"] is None for e in body["evidence"])  # chunk text is not returned unless asked for
+
+    rag_client.llm.responses.append(answer(text=f"You have thirty days [{refund}].", citations=[{"evidence_id": refund, "quote": None}]))
+    with_text = ask(rag_client, include_evidence_text=True).json()
+    assert [e["text"] for e in with_text["evidence"]] == [h["text"] for h in semantic[:5]]  # the exact chunk text, in evidence order
 
 
 def test_a_document_deleted_during_generation_is_reported_not_invented(rag_client: TestClient, db_conn, db_url) -> None:

@@ -142,6 +142,7 @@ def test_status_endpoint_and_request_validation(client: TestClient) -> None:
     assert client.post("/rag/answer", json={"question": "  "}).json()["error"]["code"] == "empty_query"
     for bad in ({"top_k": 0}, {"top_k": 11}, {"strategy": "keyword"}, {"document_ids": []}):
         assert client.post("/rag/answer", json={"question": "age?", **bad}).status_code == 422, bad
+    assert client.post("/rag/answer", json={"question": "age?", "include_evidence_text": "maybe"}).status_code == 422
     # A valid request without a database fails at retrieval (503), and the fake LLM was never called.
     r = client.post("/rag/answer", json={"question": "age?"})
     assert r.status_code == 503 and r.json()["error"]["code"] == "database_unavailable"
