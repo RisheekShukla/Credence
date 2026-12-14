@@ -1111,7 +1111,7 @@ from app.schemas import (  # noqa: E402
     AnswerRequest,
     AnswerResponse,
     CitationDocumentModel,
-    CitationModel,
+    CitationModel, ConflictModel,
     ContextBudgetModel,
     ContextModel,
     EvidenceSummaryModel,
@@ -1210,7 +1210,7 @@ async def rag_answer(request: Request, body: AnswerRequest) -> AnswerResponse:
         return AnswerResponse(
             question=body.question, status="insufficient_evidence", answer=None, citations=[],
             missing_information="No evidence was retrieved for this question." if not hits else "The retrieved evidence does not fit the context budget.",
-            verification=None, evidence=_evidence_summaries(hits, plan, set(), body.include_evidence_text), context=_context_model(hits, plan), retrieval=retrieval,
+            conflicts=[], verification=None, evidence=_evidence_summaries(hits, plan, set(), body.include_evidence_text), context=_context_model(hits, plan), retrieval=retrieval,
             generation=None, timings_ms=timings(),
         )
 
@@ -1253,6 +1253,7 @@ async def rag_answer(request: Request, body: AnswerRequest) -> AnswerResponse:
     return AnswerResponse(
         question=body.question, status=validated.status, answer=validated.answer, citations=citations,
         missing_information=validated.missing_information,
+        conflicts=[ConflictModel(evidence_ids=list(c.evidence_ids), description=c.description) for c in validated.conflicts],
         verification=VerificationModel(**{k: getattr(v, k) for k in VerificationModel.model_fields if hasattr(v, k)},
                                        citations_resolved=len(citations) - len(unresolved), citations_unresolved=unresolved),
         evidence=_evidence_summaries(hits, plan, cited_ids, body.include_evidence_text), context=_context_model(hits, plan), retrieval=retrieval,

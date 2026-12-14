@@ -249,9 +249,12 @@
         stat("quotes verified / checked", `${v.quotes_verified} / ${v.quotes_checked}`, v.quotes_unverified.length > 0),
         stat("sources available / deleted", `${v.citations_resolved} / ${v.citations_unresolved.length}`, v.citations_unresolved.length > 0),
         stat("downgraded", v.downgraded ? v.downgraded_reason : "no", v.downgraded),
+        stat("conflicting evidence", String(v.conflicts_reported), v.conflicts_reported > 0),
         stat("faithfulness", v.faithfulness, true),
       );
-      $("#answer-verification").textContent = `model status: ${v.model_status}` + (v.fields_dropped.length ? ` · dropped: ${v.fields_dropped.join(", ")}` : "");
+      const conflicts = (res.conflicts || []).map((c) => `${c.evidence_ids.join(" vs ")}: ${c.description || "(no description)"}`).join(" · ");
+      $("#answer-verification").textContent = `model status: ${v.model_status}` + (v.status_adjusted ? ` → ${res.status} (${v.status_adjusted_reason})` : "")
+        + (v.fields_dropped.length ? ` · dropped: ${v.fields_dropped.join(", ")}` : "") + (conflicts ? ` · conflicts: ${conflicts}` : "");
     } else {
       $("#answer-verification").textContent = "";
     }

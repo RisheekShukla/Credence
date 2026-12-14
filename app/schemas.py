@@ -649,6 +649,11 @@ class CitationModel(BaseModel):
     resolved: bool = Field(description="False if the chunk no longer exists in PostgreSQL (deleted during generation); the evidence shown to the model is still described.")
 
 
+class ConflictModel(BaseModel):
+    evidence_ids: list[str] = Field(description="Supplied evidence ids whose text disagrees on the asked point (at least two).")
+    description: str | None = Field(description="The model's one-sentence description of what differs.")
+
+
 class VerificationModel(BaseModel):
     model_status: AnswerStatusLiteral = Field(description="The status the model returned, before validation.")
     citations_supplied: int
@@ -662,6 +667,11 @@ class VerificationModel(BaseModel):
     downgraded: bool = Field(description="True when validation replaced the model's status with insufficient_evidence.")
     downgraded_reason: str | None
     fields_dropped: list[str]
+    conflicts_reported: int = Field(description="Conflicts between evidence blocks the model reported, after dropping entries with fewer than two valid ids.")
+    conflicts_invalid: list[str] = Field(description="Evidence ids in the conflicts list that were not supplied (the answer is then downgraded like any invalid reference).")
+    conflicts_dropped: int
+    status_adjusted: bool = Field(description="True when an 'answered' status was changed to partially_answered because the model reported conflicting evidence.")
+    status_adjusted_reason: str | None
     citations_resolved: int = Field(description="Citations whose chunk still exists in PostgreSQL: document, pages and headings come from the database.")
     citations_unresolved: list[str] = Field(description="Evidence ids whose chunk was deleted between retrieval and resolution. The citation is still returned, described from the evidence the model saw, with resolved=false and document=null; it is not a currently available source.")
     faithfulness: Literal["not_verified"] = Field(description="Whether the answer's claims follow from the evidence is NOT checked in this phase.")
@@ -741,6 +751,7 @@ class AnswerResponse(BaseModel):
     answer: str | None
     citations: list[CitationModel]
     missing_information: str | None
+    conflicts: list[ConflictModel] = Field(description="Evidence blocks that contradict each other on the asked point, as reported by the model (see verification.status_adjusted). Which text applies is a reviewer's decision, never the model's.")
     verification: VerificationModel | None = Field(description="Null when no generation happened (empty context).")
     evidence: list[EvidenceSummaryModel]
     context: ContextModel
