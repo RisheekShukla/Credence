@@ -17,7 +17,11 @@ self-agreement) independently of generation. Judge calls are cached by prompt
 hash in judge_cache.json.
 
 Every provider call (generation and judge) counts against --max-calls; the run
-stops before exceeding it and writes what it has, marked aborted. Nothing here
+stops before exceeding it and writes what it has, marked aborted. `run --resume
+LABEL` retries only the cases whose request failed (provider errors, rate
+limits) inside an existing folder, continuing that folder's call count under
+the same cap, and records every retry; `--pause S` sleeps between provider
+calls to stay under a rate limit. Nothing here
 runs unless invoked: there is no automatic evaluation anywhere in the service.
 
 Prompt-injection cases ingest their planted document (data/synthetic/eval/
@@ -156,14 +160,33 @@ def run(args: argparse.Namespace) -> int:
         if unknown:
             fail(f"unknown case ids: {unknown}")
         cases = [c for c in cases if c.id in wanted]
-    label = args.label or utc_label()
-    out_dir = Path(args.out) / label
-    if out_dir.exists():
-        fail(f"{out_dir} exists; choose another --label")
+    previous = None
+    if args.resume:
+        label = args.resume
+        out_dir = Path(args.out) / label
+        if not (out_dir / "results.json").exists():
+            fail(f"{out_dir} has no results.json to resume")
+        previous = json.loads((out_dir / "results.json").read_text(encoding="utf-8"))
+        failed_ids = [r["id"] for r in previous["results"] if r["http_status"] != 200]
+        cases = [c for c in cases if c.id in failed_ids]
+        budget = CallBudget(args.max_calls, reserved=previous["run"]["calls"]["used"], log=list(previous["run"]["calls"].get("log", [])))
+        if budget.reserved > budget.max_calls:
+            fail(f"{label} already used {budget.reserved} calls, above --max-calls {args.max_calls}")
+        if previous["provenance"]["dataset_hash"] != dataset_hash(doc):
+            fail("the dataset changed since the run; a resume would mix two datasets")
+        print(f"resuming {label}: {len(cases)} failed case(s) {failed_ids}, {budget.reserved} of {budget.max_calls} calls already used")
+    else:
+        label = args.label or utc_label()
+        out_dir = Path(args.out) / label
+        if out_dir.exists():
+            fail(f"{out_dir} exists; choose another --label")
     load_dotenv()
     database_url = os.environ.get(config.DATABASE_URL_ENV)
-    budget = CallBudget(args.max_calls)
+    if not args.resume:
+        budget = CallBudget(args.max_calls)
     commit, dirty = retrieval_runner.provenance_code()
+    if previous and previous["provenance"]["commit"] != commit:
+        print(f"  warning: resuming on commit {commit[:10]}, the run was started on {previous['provenance']['commit'][:10]}")
 
     with httpx.Client(base_url=args.base_url, timeout=180.0) as client:
         status = client.get("/rag/status")
@@ -201,6 +224,8 @@ def run(args: argparse.Namespace) -> int:
                         aborted = str(exc)
                         print(f"  stopped: {exc}")
                         break
+                    if args.pause:
+                        time.sleep(args.pause)
                     http_status, response, code, ms = ask(client, case.question, corpus_ids + planted, args.strategy, args.top_k)
                     if response is not None and response.get("generation") is None:
                         budget.refund(f"generate:{case.id}")  # the service did not call the provider
@@ -223,22 +248,32 @@ def run(args: argparse.Namespace) -> int:
                 print(f"  cleanup: deleting {len(outstanding)} planted document(s) after an interrupted run")
                 delete_documents(database_url, outstanding)
 
+    retries = []
+    if previous:
+        merged = {r["id"]: r for r in previous["results"]}
+        merged.update({r["id"]: r for r in results})
+        results = [merged[r["id"]] for r in previous["results"]]
+        responses = {**previous["responses"], **responses}
+        retries = list(previous["run"].get("retries", [])) + [{"at_utc": datetime.now(timezone.utc).isoformat(), "commit": commit, "ids": [c.id for c in cases],
+                                                                "still_failed": [r["id"] for r in results if r["http_status"] != 200], "pause_seconds": args.pause}]
+        skipped = previous["run"].get("skipped", []) + skipped
     out = {
-        "run": {"label": label, "started_utc": datetime.now(timezone.utc).isoformat(), "cases": len(results), "ids": [c.id for c in cases] if args.ids else None,
+        "run": {"label": label, "started_utc": previous["run"]["started_utc"] if previous else datetime.now(timezone.utc).isoformat(), "cases": len(results),
+                "ids": (previous["run"].get("ids") if previous else ([c.id for c in cases] if args.ids else None)),
                 "strategy": args.strategy, "top_k": args.top_k, "base_url": args.base_url, "calls": {"max": args.max_calls, "used": budget.reserved, "log": budget.log},
-                "aborted": aborted, "skipped": skipped},
+                "aborted": aborted, "skipped": skipped, "retries": retries, "pause_seconds": args.pause},
         "provenance": {"commit": commit, "dirty": dirty, "model": model, "chunking": chunking, "llm": llm_status, "dataset_hash": dataset_hash(doc),
                        "dataset_version": doc.get("version"), "corpus": [{"filename": d["filename"], "sha256": d["sha256"]} for d in docs]},
         "cases_by_id": {c["id"]: c for c in doc["cases"] if c["id"] in {r["id"] for r in results}},
         "results": results, "responses": responses,
         "summary": aggregate(results), "summary_by_type": aggregate_by_type(results), "limitations": LIMITATIONS, "judge": None,
     }
-    out_dir.mkdir(parents=True)
+    out_dir.mkdir(parents=True, exist_ok=bool(previous))
     (out_dir / "results.json").write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
     (out_dir / "report.md").write_text(render_report(out), encoding="utf-8")
     print_summary(out)
     if args.judge and not aborted:
-        return judge_folder(out_dir, budget=budget, repeat=1, shared_budget=True)
+        return judge_folder(out_dir, budget=budget, repeat=1, shared_budget=True, pause=args.pause)
     print(f"written {out_dir.relative_to(ROOT)}")
     return 1 if aborted else 0
 
@@ -246,7 +281,7 @@ def run(args: argparse.Namespace) -> int:
 # --- judge pass --------------------------------------------------------------------------------------
 
 
-def judge_folder(out_dir: Path, *, budget: CallBudget, repeat: int, shared_budget: bool = False) -> int:
+def judge_folder(out_dir: Path, *, budget: CallBudget, repeat: int, shared_budget: bool = False, pause: float = 0.0) -> int:
     """shared_budget: the budget object is the generation run's (run --judge), so
     run.calls reflects both passes; a standalone `judge` pass has its own cap and
     leaves the run's accounting alone (its calls are in judge.calls)."""
@@ -265,9 +300,11 @@ def judge_folder(out_dir: Path, *, budget: CallBudget, repeat: int, shared_budge
     attempts: list[list[dict[str, Any]]] = []
     aborted = None
     try:
+        # Incomplete cases first: when the budget runs out, the judgements that matter most exist.
+        order = sorted(out["results"], key=lambda r: (r["complete"], r["type"] != "injection"))
         for attempt in range(repeat):
             judgements = []
-            for r in out["results"]:
+            for r in order:
                 case = cases[r["id"]]
                 ok, why = should_judge(case, r)
                 if not ok:
@@ -281,6 +318,8 @@ def judge_folder(out_dir: Path, *, budget: CallBudget, repeat: int, shared_budge
                     raw = cache[key]
                 else:
                     budget.reserve(f"judge:{r['id']}:{attempt}")
+                    if pause:
+                        time.sleep(pause)
                     try:
                         gen = llm.generate(prompt, response_schema=JUDGE_SCHEMA, max_output_tokens=JUDGE_MAX_OUTPUT_TOKENS)
                     except LLMError as exc:
@@ -311,7 +350,8 @@ def judge_folder(out_dir: Path, *, budget: CallBudget, repeat: int, shared_budge
         "rubric_version": JUDGE_RUBRIC_VERSION, "model": llm.identity.model, "provider": llm.identity.provider, "judged_utc": datetime.now(timezone.utc).isoformat(),
         "calls": {**calls, "budget_max": budget.max_calls, "budget_used_total": budget.reserved}, "aborted": aborted,
         "judgements": first, "summary": aggregate_judgements(first), "disagreements": disagreements(out["results"], first),
-        "self_agreement": self_agreement(attempts), "attempts": attempts if repeat > 1 else None,
+        "self_agreement": self_agreement(attempts), "attempts": attempts if repeat > 1 else None, "order": "incomplete cases first, then injection, then the rest",
+        "pause_seconds": pause,
     }
     if shared_budget:
         out["run"]["calls"]["used"] = budget.reserved
@@ -346,15 +386,20 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--strategy", default="semantic", choices=["semantic", "hybrid", "rerank"])
     p_run.add_argument("--top-k", type=int, default=config.RAG_DEFAULT_TOP_K)
     p_run.add_argument("--judge", action="store_true", help="grade the answers with the configured LLM after generation")
+    p_run.add_argument("--resume", default=None, metavar="LABEL", help="retry only the failed requests of an existing run folder, continuing its call count under --max-calls")
+    p_run.add_argument("--pause", type=float, default=0.0, help="seconds to sleep before every provider call (rate limits)")
     p_judge = sub.add_parser("judge", help="grade a saved run from its raw responses (no generation calls)")
     p_judge.add_argument("folder")
     p_judge.add_argument("--max-calls", type=int, default=DEFAULT_MAX_CALLS)
     p_judge.add_argument("--repeat", type=int, default=1, help="judge every case K times (cache-busting per attempt) to measure self-agreement")
+    p_judge.add_argument("--pause", type=float, default=0.0, help="seconds to sleep before every provider call (rate limits)")
     args = parser.parse_args(argv)
     if args.command == "run":
+        if args.resume and (args.label or args.ids):
+            parser.error("--resume takes the run's own label and case set; --label/--ids are not allowed with it")
         return run(args)
     budget = CallBudget(args.max_calls)
-    return judge_folder(Path(args.folder).resolve(), budget=budget, repeat=args.repeat)
+    return judge_folder(Path(args.folder).resolve(), budget=budget, repeat=args.repeat, pause=args.pause)
 
 
 if __name__ == "__main__":
