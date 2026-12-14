@@ -1263,7 +1263,8 @@ async def rag_answer(request: Request, body: AnswerRequest) -> AnswerResponse:
     )
 
 
-async def generate_bounded(state, llm: LLMClient, prompt: PromptParts) -> tuple[LLMResult, float]:
+async def generate_bounded(state, llm: LLMClient, prompt: PromptParts, *, response_schema: dict | None = None,
+                           max_output_tokens: int = LLM_MAX_OUTPUT_TOKENS) -> tuple[LLMResult, float]:
     """Run the synchronous provider call in a worker thread while holding one of
     the `LLM_MAX_CONCURRENT_REQUESTS` slots. Returns (result, queue wait in ms).
 
@@ -1284,7 +1285,8 @@ async def generate_bounded(state, llm: LLMClient, prompt: PromptParts) -> tuple[
     await slots.acquire()  # cancelled while waiting → nothing acquired, nothing to release
     queue_ms = (time.perf_counter() - t_queue) * 1000
     state.llm_in_flight += 1
-    work = functools.partial(llm.generate, prompt, response_schema=OUTPUT_SCHEMA, max_output_tokens=LLM_MAX_OUTPUT_TOKENS)
+    # The RAG handler passes nothing and gets its own schema and allowance; the financial endpoint passes its own.
+    work = functools.partial(llm.generate, prompt, response_schema=OUTPUT_SCHEMA if response_schema is None else response_schema, max_output_tokens=max_output_tokens)
     future = asyncio.get_running_loop().run_in_executor(None, work)
 
     def release(_done: asyncio.Future) -> None:

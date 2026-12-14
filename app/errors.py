@@ -62,8 +62,9 @@ def error_payload(code: str, message: str) -> dict[str, dict[str, str]]:
 
 async def _handle_ingestion_error(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, IngestionError)
+    headers = {"Retry-After": "1"} if exc.status_code == 503 else None  # ocr_unavailable / ocr_busy are retryable
     return JSONResponse(
-        status_code=exc.status_code, content=error_payload(exc.code, exc.message)
+        status_code=exc.status_code, content=error_payload(exc.code, exc.message), headers=headers
     )
 
 
@@ -195,6 +196,41 @@ class UnknownDocumentIdsError(IngestionError):
 
     status_code = 422
     code = "unknown_document_ids"
+
+
+class TooManyPagesError(IngestionError):
+    """The financial extraction endpoint accepts short documents only (FINDOC_MAX_PAGES)."""
+
+    status_code = 422
+    code = "too_many_pages"
+
+
+class PageTooLargeError(IngestionError):
+    """A page that needs OCR would render to more than OCR_MAX_PIXELS pixels at OCR_DPI."""
+
+    status_code = 422
+    code = "page_too_large"
+
+
+class OCRUnavailableError(IngestionError):
+    """A page needs OCR but no tessdata is configured (OCR_TESSDATA_PATH / TESSDATA_PREFIX)."""
+
+    status_code = 503
+    code = "ocr_unavailable"
+
+
+class OCRBusyError(IngestionError):
+    """The OCR gate's waiting line is full or the wait timed out; retry shortly."""
+
+    status_code = 503
+    code = "ocr_busy"
+
+
+class OCRFailedError(IngestionError):
+    """Tesseract failed on a page. The message names the page only, never library detail."""
+
+    status_code = 502
+    code = "ocr_failed"
 
 
 class EmptyQueryError(IngestionError):

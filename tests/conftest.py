@@ -5,7 +5,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import LLM_PROVIDER_ENV, RERANKER_ENABLED_ENV
+from app.config import LLM_PROVIDER_ENV, OCR_TESSDATA_FALLBACK_ENV, OCR_TESSDATA_PATH_ENV, RERANKER_ENABLED_ENV
 from app.db import apply_migrations, database_name, load_dotenv
 from app.main import create_app
 from tests.fake_embedding import fake_model
@@ -13,6 +13,9 @@ from tests.fake_llm import FakeLLM
 from tests.fake_reranker import fake_reranker
 
 TEST_DATABASE_URL_ENV = "TEST_DATABASE_URL"
+OCR_TESSDATA_FROM_ENV = ""
+"""The tessdata folder the developer had configured when pytest started (environment only, not .env);
+the ocr-marked tests build their OCRConfig from it and skip when it is empty."""
 LOOPBACK_CLIENT = ("127.0.0.1", 50000)
 """TestClient's default peer is ("testclient", 50000); the playground only
 answers loopback peers, so the fixtures present as 127.0.0.1."""
@@ -27,6 +30,12 @@ def pytest_configure(config) -> None:
     # Likewise the default LLM loader would read GEMINI_API_KEY from .env and build a
     # Gemini client; tests inject a scripted FakeLLM or None instead.
     os.environ[LLM_PROVIDER_ENV] = "none"
+    # And the default OCR loader would honour a developer's TESSDATA_PREFIX; the financial
+    # tests decide per test whether OCR is "available" (ocr marker) or not.
+    global OCR_TESSDATA_FROM_ENV
+    OCR_TESSDATA_FROM_ENV = os.environ.get(OCR_TESSDATA_PATH_ENV, "").strip() or os.environ.get(OCR_TESSDATA_FALLBACK_ENV, "").strip()
+    os.environ[OCR_TESSDATA_PATH_ENV] = ""  # empty = unset for the loader; set (not popped) so .env cannot re-populate it
+    os.environ[OCR_TESSDATA_FALLBACK_ENV] = ""
 
 
 @pytest.fixture
@@ -36,7 +45,7 @@ def client() -> Iterator[TestClient]:
     512-token limit so default chunking configs are valid, but an 8-dimensional
     output and a ~40-word vocabulary."""
     app = create_app(model_loader=lambda: fake_model(max_tokens=512)[0], database=None, elasticsearch=None,
-                     reranker_loader=lambda: fake_reranker()[0], llm_loader=lambda: FakeLLM())
+                     reranker_loader=lambda: fake_reranker()[0], llm_loader=lambda: FakeLLM(), ocr_loader=lambda: None)
     with TestClient(app, client=LOOPBACK_CLIENT) as test_client:
         yield test_client
 

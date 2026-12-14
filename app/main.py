@@ -18,10 +18,14 @@ from app.config import (
     INFERENCE_WAIT_TIMEOUT_SECONDS,
     LLM_MAX_CONCURRENT_REQUESTS,
     MAX_REQUEST_BYTES,
+    OCR_MAX_WAITING,
+    OCR_WAIT_TIMEOUT_SECONDS,
 )
 from app.db import Database, database_url
 from app.embedding import EmbeddingModel
 from app.errors import register_exception_handlers
+from app.findoc.api import router as financial_router
+from app.findoc.ocr import OCRConfig, load_ocr_if_configured
 from app.inference import InferenceGate
 from app.keyword_index import KeywordIndex, elasticsearch_index, elasticsearch_url
 from app.llm import LLMClient, load_llm_if_configured
@@ -39,6 +43,7 @@ def create_app(
     elasticsearch: str | None | KeywordIndex | object = FROM_ENV,
     reranker_loader: Callable[[], RerankerModel | None] = RerankerModel.load_if_enabled,
     llm_loader: Callable[[], LLMClient | None] = load_llm_if_configured,
+    ocr_loader: Callable[[], OCRConfig | None] = load_ocr_if_configured,
 ) -> FastAPI:
     """`model_loader` runs once at startup (lifespan). It is a parameter so tests
     can supply an in-memory fake instead of loading torch and the real model.
@@ -52,6 +57,12 @@ def create_app(
     a service without generation (the default reads LLM_PROVIDER / GEMINI_API_KEY;
     unset → 503 llm_unavailable per request, nothing else changes). Tests pass a
     scripted fake; the vendor SDK is imported only by the Gemini adapter.
+
+    `ocr_loader` returns the tessdata configuration for the financial page reader
+    (POST /financial/salary-slip/extract), or None for a service without OCR (the
+    default reads OCR_TESSDATA_PATH / TESSDATA_PREFIX; unset → native PDFs only,
+    a scanned page answers 503 ocr_unavailable). A configured folder without the
+    language file stops the startup. Tests pass `lambda: None`.
 
     `database`: a connection URL, or FROM_ENV (default) to read DATABASE_URL at
     startup and fail fast when it is missing or unreachable. Tests of the
@@ -77,6 +88,8 @@ def create_app(
         app.state.gate = inference_gate or InferenceGate(
             INFERENCE_MAX_WAITING, INFERENCE_WAIT_TIMEOUT_SECONDS
         )
+        app.state.ocr = ocr_loader()  # None = no OCR; the path stays server-side
+        app.state.ocr_gate = InferenceGate(OCR_MAX_WAITING, OCR_WAIT_TIMEOUT_SECONDS)  # bounds the financial page reader's queue
         url = database_url() if database is FROM_ENV else database
         app.state.db = None
         app.state.keyword_index = None
@@ -107,6 +120,7 @@ def create_app(
     app.add_middleware(playground.LoopbackOnly)  # /playground* only answers to the loopback peer
     register_exception_handlers(app)
     app.include_router(router)
+    app.include_router(financial_router)  # financial documents (Phase 14): stateless, separate from the RAG pipeline
     app.include_router(playground.router)  # local developer page; not part of the API contract
     app.mount("/playground/static", playground.static_files, name="playground-static")
 
