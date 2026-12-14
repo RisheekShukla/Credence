@@ -10,6 +10,7 @@ import pymupdf
 
 from app.config import OCR_IMAGE_COVERAGE_THRESHOLD, OCR_MIN_TEXT_CHARS
 from app.errors import CorruptedPDFError, EncryptedPDFError
+from app.pdf_lock import pymupdf_session
 
 logger = logging.getLogger(__name__)
 
@@ -61,14 +62,17 @@ def extract_pages_with_layout(data: bytes) -> list[tuple[PageText, PageLayout]]:
 
 
 def _map_pages(data: bytes, per_page: Callable[[pymupdf.Page], T]) -> list[T]:
-    doc = _open_pdf(data)
-    try:
-        return [per_page(page) for page in doc]
-    except (RuntimeError, ValueError) as exc:
-        logger.warning("PDF page extraction failed: %s", exc)
-        raise CorruptedPDFError("PDF content could not be read.") from exc
-    finally:
-        doc.close()
+    # The whole open → pages → close sequence runs under the process-wide PyMuPDF
+    # lock (app/pdf_lock.py), shared with the financial OCR pipeline.
+    with pymupdf_session():
+        doc = _open_pdf(data)
+        try:
+            return [per_page(page) for page in doc]
+        except (RuntimeError, ValueError) as exc:
+            logger.warning("PDF page extraction failed: %s", exc)
+            raise CorruptedPDFError("PDF content could not be read.") from exc
+        finally:
+            doc.close()
 
 
 def _open_pdf(data: bytes) -> pymupdf.Document:
@@ -133,6 +137,11 @@ def _dominant_font_size(spans: list[dict]) -> float | None:
     if not weights:
         return None
     return max(weights.items(), key=lambda item: (item[1], -item[0]))[0]
+
+
+def page_needs_ocr(page: pymupdf.Page, text: str) -> bool:
+    """Public name of the OCR heuristic, shared with app/findoc/ocr.py (same rule for both pipelines)."""
+    return _needs_ocr(page, text)
 
 
 def _needs_ocr(page: pymupdf.Page, text: str) -> bool:

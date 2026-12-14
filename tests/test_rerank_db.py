@@ -69,8 +69,9 @@ def test_semantic_pool_is_reranked_by_raw_logit_with_full_pool_evidence(rerank_c
     assert all(p["candidate"]["semantic_rank"] == p["candidate"]["pool_rank"] and p["candidate"]["keyword_rank"] is None for p in body["pool"])
     assert [p["candidate"]["semantic_score"] for p in by_pool_rank] == pytest.approx([h["score"] for h in semantic["results"]])
 
-    # Reranked order: raw fake logits descending, computed independently; results = the first top_k of the pool order.
-    expected = sorted(texts, key=lambda cid: (-overlap_score(query, texts[cid]), str(cid)))  # fake ties none here
+    # Reranked order: raw fake logits descending, computed independently, ties broken by the SERVER's contract
+    # (document_id, chunk_index) and never by chunk id, which is a random UUID per run (this line was flaky before).
+    expected = sorted(texts, key=lambda cid: (-overlap_score(query, texts[cid]), *position(cid, a, b, a_ids, b_ids)))
     assert [p["chunk_id"] for p in body["pool"]] == [str(c) for c in expected]
     assert [p["rerank_rank"] for p in body["pool"]] == [1, 2, 3, 4, 5]
     assert [h["chunk_id"] for h in body["results"]] == [str(c) for c in expected[:2]] and [h["rank"] for h in body["results"]] == [1, 2]
@@ -82,6 +83,29 @@ def test_semantic_pool_is_reranked_by_raw_logit_with_full_pool_evidence(rerank_c
     assert body["rerank"]["inference_ms"] >= 0 and body["rerank"]["queue_wait_ms"] >= 0 and body["degraded"] is False
     assert body["reranker"]["output"] == "raw_logit" and body["model"]["fingerprint"] == semantic["model"]["fingerprint"]
     assert rerank(rerank_client, query=query, top_k=2, candidate_depth=5).json()["results"] == body["results"]  # deterministic
+
+
+def position(cid: uuid.UUID, a: uuid.UUID, b: uuid.UUID, a_ids: list, b_ids: list) -> tuple[uuid.UUID, int]:
+    """(document_id, chunk_index) of a corpus chunk: the server's tie-break key."""
+    return (a, a_ids.index(cid)) if cid in a_ids else (b, b_ids.index(cid))
+
+
+def test_tied_scores_across_documents_follow_document_id_then_chunk_index(rerank_client: TestClient, db_conn) -> None:
+    """Regression for the flaky expectation above: two DIFFERENT texts with the same fake
+    logit, in different documents, must come out in (document_id, chunk_index) order whichever
+    document happened to get the lower UUID this run; a chunk-id tie-break would be random."""
+    a, b, a_ids, b_ids, texts = corpus(db_conn)
+    query = "refund"
+    set_text(db_conn, a_ids[2], "refund policy text")  # 1 shared word, 3 words -> identical score
+    set_text(db_conn, b_ids[1], "refund terms apply")
+    assert overlap_score(query, "refund policy text") == overlap_score(query, "refund terms apply")
+    body = rerank(rerank_client, query=query, top_k=5, candidate_depth=5).json()
+    tied = [p for p in body["pool"] if p["chunk_id"] in {str(a_ids[2]), str(b_ids[1])}]
+    assert len(tied) == 2 and tied[0]["score"] == tied[1]["score"]
+    first_doc = a if a < b else b
+    assert tied[0]["document_id"] == str(first_doc) and tied[0]["rerank_rank"] + 1 == tied[1]["rerank_rank"]
+    current = {**texts, a_ids[2]: "refund policy text", b_ids[1]: "refund terms apply"}  # the pool is the whole 5-chunk corpus
+    assert [p["chunk_id"] for p in body["pool"]] == [str(c) for c in sorted(current, key=lambda cid: (-overlap_score(query, current[cid]), *position(cid, a, b, a_ids, b_ids)))]
 
 
 def test_ties_break_by_document_id_then_chunk_index(rerank_client: TestClient, db_conn) -> None:

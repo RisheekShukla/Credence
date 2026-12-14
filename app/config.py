@@ -335,3 +335,39 @@ factor can be calibrated. Evidence is added in rank order and stops at the
 first chunk that does not fit; nothing is silently dropped."""
 
 RAG_TOKEN_SAFETY_FACTOR: Final[float] = 1.3
+
+# --- Financial documents (Phase 14: POST /financial/salary-slip/extract) ------------------------
+
+OCR_TESSDATA_PATH_ENV: Final[str] = "OCR_TESSDATA_PATH"
+"""Folder holding `<language>.traineddata` for the Tesseract engine that ships
+inside the PyMuPDF wheel (no external binary). Read at startup (environment,
+then .env); TESSDATA_PREFIX is honoured as a fallback. Unset = the service
+starts without OCR: native PDFs are still processed, a page that needs OCR
+answers 503 ocr_unavailable. Set but missing the language file = startup error."""
+
+OCR_TESSDATA_FALLBACK_ENV: Final[str] = "TESSDATA_PREFIX"
+OCR_LANGUAGE: Final[str] = "eng"
+OCR_DPI: Final[int] = 300
+"""Rendering resolution for OCR. 300 DPI measured at ~450-580 ms per A4 page on
+the development machine; a 300 DPI RGB render of an A4 page is ~25 MB."""
+
+OCR_MAX_PIXELS: Final[int] = 30_000_000
+"""Largest raster a page may need at OCR_DPI (width × height in pixels, from the
+page's declared size). A4 at 300 DPI is ~8.7 MP, A3 ~17.4 MP; a PDF may declare a
+page of 200 × 200 inches (3.6 GP at 300 DPI), which must be refused before
+rendering, not discovered as an out-of-memory. Checked before OCR availability."""
+
+OCR_MAX_WAITING: Final[int] = 4
+OCR_WAIT_TIMEOUT_SECONDS: Final[float] = 60.0
+"""Second InferenceGate instance for the financial page reader: one document at
+a time, a bounded waiting line, acquire and release inside the worker thread.
+Mutual exclusion with the document pipeline comes from app/pdf_lock.py, not
+from this gate; the gate only bounds the queue."""
+
+FINDOC_MAX_PAGES: Final[int] = 5
+"""Salary slips are one or two pages; the cap bounds OCR time (MuPDF OCR cannot
+be interrupted once started) and the prompt size."""
+
+FINDOC_MAX_OUTPUT_TOKENS: Final[int] = 2048
+"""Output allowance for the extraction call: line items with source references
+need more room than a grounded answer."""
