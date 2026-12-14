@@ -1,0 +1,548 @@
+{
+ "run": {
+  "label": "slips-2026-12-15-retry-scanned",
+  "at_utc": "2026-12-14T20:22:24.379117+00:00",
+  "base_url": "http://127.0.0.1:8016",
+  "variants": [
+   "scanned"
+  ],
+  "ids": [
+   "s01"
+  ],
+  "calls": {
+   "max": 1,
+   "used": 1,
+   "log": [
+    "extract:s01_scanned"
+   ]
+  },
+  "aborted": null,
+  "pause_seconds": 0.0
+ },
+ "provenance": {
+  "commit": "e6bd289cec",
+  "dirty": true,
+  "specs": "12c31b218b03",
+  "model": "gemini/gemini-3.5-flash-lite",
+  "ocr": "eng@300dpi"
+ },
+ "results": [
+  {
+   "id": "s01",
+   "variant": "scanned",
+   "http_status": 200,
+   "error_code": null,
+   "kind": "slip",
+   "status": "extracted",
+   "status_ok": true,
+   "fields": {
+    "employer_name": {
+     "expected": "Meridian Textiles Private Limited",
+     "actual": "Meridian Textiles Private Limited",
+     "value": "Meridian Textiles Private Limited",
+     "correct": true,
+     "verified": true,
+     "issue": null
+    },
+    "employee_name": {
+     "expected": "Priya Raman",
+     "actual": "Priya Raman",
+     "value": "Priya Raman",
+     "correct": true,
+     "verified": true,
+     "issue": null
+    },
+    "employee_id": {
+     "expected": "MT-10482",
+     "actual": "MT-10482",
+     "value": "MT-10482",
+     "correct": true,
+     "verified": true,
+     "issue": null
+    },
+    "pay_period": {
+     "expected": "2026-03",
+     "actual": "2026-03",
+     "value": "March 2026",
+     "correct": true,
+     "verified": true,
+     "issue": null
+    },
+    "currency": {
+     "expected": "INR",
+     "actual": "INR",
+     "value": "Rs.",
+     "correct": true,
+     "verified": true,
+     "issue": null
+    },
+    "gross_salary": {
+     "expected": "85000.00",
+     "actual": "85000.00",
+     "value": "85,000.00",
+     "correct": true,
+     "verified": true,
+     "issue": null
+    },
+    "total_deductions": {
+     "expected": "12500.00",
+     "actual": "12500.00",
+     "value": "12,500.00",
+     "correct": true,
+     "verified": true,
+     "issue": null
+    },
+    "net_salary": {
+     "expected": "72500.00",
+     "actual": "72500.00",
+     "value": "Rs. 72,500.00",
+     "correct": true,
+     "verified": true,
+     "issue": null
+    }
+   },
+   "amounts": {
+    "gross_salary": "correct_verified",
+    "total_deductions": "correct_verified",
+    "net_salary": "correct_verified"
+   },
+   "line_items": {
+    "expected": 6,
+    "extracted": 6,
+    "matched": 6,
+    "precision": 1.0,
+    "recall": 1.0,
+    "missed": [],
+    "spurious": [],
+    "unverified_items": 0
+   },
+   "reconciliation": {
+    "expected_consistent": true,
+    "reconciled": true,
+    "checks": {
+     "earnings_sum_equals_gross": "pass",
+     "deductions_sum_equals_total": "pass",
+     "gross_minus_deductions_equals_net": "pass"
+    },
+    "agrees": true
+   },
+   "issues": [],
+   "complete": true,
+   "document": {
+    "pages": 1,
+    "pages_native": 0,
+    "pages_ocr": 1,
+    "ocr_ms_total": 693.6576999723911
+   },
+   "usage": {
+    "prompt_tokens": 816,
+    "output_tokens": 600,
+    "thoughts_tokens": null,
+    "total_tokens": 1416
+   },
+   "generation_latency_ms": 9125.50889980048,
+   "timings_ms": {
+    "read_queue": 0.006299931555986404,
+    "read": 695.1997000724077,
+    "layout": 0.14929985627532005,
+    "generation_queue": 0.004999805241823196,
+    "generation": 9126.304500270635,
+    "verification": 1.0373000986874104,
+    "total": 9823.115900158882
+   }
+  }
+ ],
+ "responses": {
+  "s01_scanned": {
+   "http_status": 200,
+   "body": {
+    "filename": "s01_scanned.pdf",
+    "status": "extracted",
+    "document_type": "salary_slip",
+    "document_type_reason": null,
+    "document": {
+     "pages": 1,
+     "pages_native": 0,
+     "pages_ocr": 1,
+     "ocr_ms_total": 693.6576999723911,
+     "page_details": [
+      {
+       "page_number": 1,
+       "source": "ocr",
+       "words": 67,
+       "lines": 14,
+       "native_chars": 0,
+       "ocr_ms": 693.6576999723911
+      }
+     ]
+    },
+    "text": [
+     {
+      "page_number": 1,
+      "lines": [
+       "p1:L1: Meridian Textiles Private Limited",
+       "p1:L2: Salary Slip for March 2026",
+       "p1:L3: Employee Name: | Priya Raman",
+       "p1:L4: Employee ID: | MT-10482",
+       "p1:L5: Designation: | Senior Analyst",
+       "p1:L6: Pay Period: | March 2026",
+       "p1:L7: Currency: | Rs.",
+       "p1:L8: EARNINGS | DEDUCTIONS",
+       "p1:L9: Basic Salary | 50,000.00 | Provident Fund | 6,000.00",
+       "p1:L10: House Rent Allowance | 25,000.00 | Professional Tax | 200.00",
+       "p1:L11: Special Allowance | 10,000.00 | Income Tax | 6,300.00",
+       "p1:L12: Gross Salary | 85,000.00 | Total Deductions | 12,500.00",
+       "p1:L13: NET SALARY | Rs. 72,500.00",
+       "p1:L14: This is a computer-generated statement and does not require a signature."
+      ]
+     }
+    ],
+    "fields": {
+     "employer_name": {
+      "value": "Meridian Textiles Private Limited",
+      "normalized": "Meridian Textiles Private Limited",
+      "source": {
+       "page": 1,
+       "line": 1,
+       "ref": "p1:L1",
+       "text": "Meridian Textiles Private Limited"
+      },
+      "verified": true,
+      "issue": null,
+      "missing": false
+     },
+     "employee_name": {
+      "value": "Priya Raman",
+      "normalized": "Priya Raman",
+      "source": {
+       "page": 1,
+       "line": 3,
+       "ref": "p1:L3",
+       "text": "Employee Name: | Priya Raman"
+      },
+      "verified": true,
+      "issue": null,
+      "missing": false
+     },
+     "employee_id": {
+      "value": "MT-10482",
+      "normalized": "MT-10482",
+      "source": {
+       "page": 1,
+       "line": 4,
+       "ref": "p1:L4",
+       "text": "Employee ID: | MT-10482"
+      },
+      "verified": true,
+      "issue": null,
+      "missing": false
+     },
+     "pay_period": {
+      "value": "March 2026",
+      "normalized": "2026-03",
+      "source": {
+       "page": 1,
+       "line": 6,
+       "ref": "p1:L6",
+       "text": "Pay Period: | March 2026"
+      },
+      "verified": true,
+      "issue": null,
+      "missing": false
+     },
+     "currency": {
+      "value": "Rs.",
+      "normalized": "INR",
+      "source": {
+       "page": 1,
+       "line": 7,
+       "ref": "p1:L7",
+       "text": "Currency: | Rs."
+      },
+      "verified": true,
+      "issue": null,
+      "missing": false
+     },
+     "gross_salary": {
+      "value": "85,000.00",
+      "normalized": "85000.00",
+      "source": {
+       "page": 1,
+       "line": 12,
+       "ref": "p1:L12",
+       "text": "Gross Salary | 85,000.00 | Total Deductions | 12,500.00"
+      },
+      "verified": true,
+      "issue": null,
+      "missing": false
+     },
+     "total_deductions": {
+      "value": "12,500.00",
+      "normalized": "12500.00",
+      "source": {
+       "page": 1,
+       "line": 12,
+       "ref": "p1:L12",
+       "text": "Gross Salary | 85,000.00 | Total Deductions | 12,500.00"
+      },
+      "verified": true,
+      "issue": null,
+      "missing": false
+     },
+     "net_salary": {
+      "value": "Rs. 72,500.00",
+      "normalized": "72500.00",
+      "source": {
+       "page": 1,
+       "line": 13,
+       "ref": "p1:L13",
+       "text": "NET SALARY | Rs. 72,500.00"
+      },
+      "verified": true,
+      "issue": null,
+      "missing": false
+     }
+    },
+    "earnings": [
+     {
+      "kind": "earning",
+      "label": "Basic Salary",
+      "amount": "50,000.00",
+      "normalized": "50000.00",
+      "source": {
+       "page": 1,
+       "line": 9,
+       "ref": "p1:L9",
+       "text": "Basic Salary | 50,000.00 | Provident Fund | 6,000.00"
+      },
+      "label_verified": true,
+      "amount_verified": true,
+      "issue": null
+     },
+     {
+      "kind": "earning",
+      "label": "House Rent Allowance",
+      "amount": "25,000.00",
+      "normalized": "25000.00",
+      "source": {
+       "page": 1,
+       "line": 10,
+       "ref": "p1:L10",
+       "text": "House Rent Allowance | 25,000.00 | Professional Tax | 200.00"
+      },
+      "label_verified": true,
+      "amount_verified": true,
+      "issue": null
+     },
+     {
+      "kind": "earning",
+      "label": "Special Allowance",
+      "amount": "10,000.00",
+      "normalized": "10000.00",
+      "source": {
+       "page": 1,
+       "line": 11,
+       "ref": "p1:L11",
+       "text": "Special Allowance | 10,000.00 | Income Tax | 6,300.00"
+      },
+      "label_verified": true,
+      "amount_verified": true,
+      "issue": null
+     }
+    ],
+    "deductions": [
+     {
+      "kind": "deduction",
+      "label": "Provident Fund",
+      "amount": "6,000.00",
+      "normalized": "6000.00",
+      "source": {
+       "page": 1,
+       "line": 9,
+       "ref": "p1:L9",
+       "text": "Basic Salary | 50,000.00 | Provident Fund | 6,000.00"
+      },
+      "label_verified": true,
+      "amount_verified": true,
+      "issue": null
+     },
+     {
+      "kind": "deduction",
+      "label": "Professional Tax",
+      "amount": "200.00",
+      "normalized": "200.00",
+      "source": {
+       "page": 1,
+       "line": 10,
+       "ref": "p1:L10",
+       "text": "House Rent Allowance | 25,000.00 | Professional Tax | 200.00"
+      },
+      "label_verified": true,
+      "amount_verified": true,
+      "issue": null
+     },
+     {
+      "kind": "deduction",
+      "label": "Income Tax",
+      "amount": "6,300.00",
+      "normalized": "6300.00",
+      "source": {
+       "page": 1,
+       "line": 11,
+       "ref": "p1:L11",
+       "text": "Special Allowance | 10,000.00 | Income Tax | 6,300.00"
+      },
+      "label_verified": true,
+      "amount_verified": true,
+      "issue": null
+     }
+    ],
+    "reconciliation": {
+     "checks": [
+      {
+       "name": "earnings_sum_equals_gross",
+       "result": "pass",
+       "computed": "85000.00",
+       "reported": "85000.00",
+       "difference": "0.00",
+       "reason": null
+      },
+      {
+       "name": "deductions_sum_equals_total",
+       "result": "pass",
+       "computed": "12500.00",
+       "reported": "12500.00",
+       "difference": "0.00",
+       "reason": null
+      },
+      {
+       "name": "gross_minus_deductions_equals_net",
+       "result": "pass",
+       "computed": "72500.00",
+       "reported": "72500.00",
+       "difference": "0.00",
+       "reason": null
+      }
+     ],
+     "reconciled": true,
+     "note": "pass = the printed figures are arithmetically consistent with the extracted line items; it does not prove that every line item was captured. Values that were not verified on their source line are excluded, never corrected."
+    },
+    "missing_fields": [],
+    "issues": [],
+    "generation": {
+     "provider": "gemini",
+     "model": "gemini-3.5-flash-lite",
+     "finish_reason": "STOP",
+     "usage": {
+      "prompt_tokens": 816,
+      "output_tokens": 600,
+      "thoughts_tokens": null,
+      "total_tokens": 1416
+     },
+     "latency_ms": 9125.50889980048
+    },
+    "timings_ms": {
+     "read_queue": 0.006299931555986404,
+     "read": 695.1997000724077,
+     "layout": 0.14929985627532005,
+     "generation_queue": 0.004999805241823196,
+     "generation": 9126.304500270635,
+     "verification": 1.0373000986874104,
+     "total": 9823.115900158882
+    }
+   },
+   "client_latency_ms": 9826.246299780905
+  }
+ },
+ "summary": {
+  "cases": 1,
+  "slips": 1,
+  "others": 0,
+  "requests_failed": 0,
+  "status_accuracy": 1.0,
+  "complete_rate": 1.0,
+  "field_accuracy": {
+   "employer_name": 1.0,
+   "employee_name": 1.0,
+   "employee_id": 1.0,
+   "pay_period": 1.0,
+   "currency": 1.0,
+   "gross_salary": 1.0,
+   "total_deductions": 1.0,
+   "net_salary": 1.0
+  },
+  "amount_outcomes": {
+   "correct_verified": 3,
+   "correct_unverified": 0,
+   "wrong_verified": 0,
+   "wrong_unverified": 0,
+   "missing": 0,
+   "expected_missing_ok": 0,
+   "expected_missing_filled": 0
+  },
+  "line_items": {
+   "precision_mean": 1.0,
+   "recall_mean": 1.0,
+   "all_matched": 1,
+   "unverified_items": 0
+  },
+  "reconciliation_agrees": 1,
+  "other_rejected": 0,
+  "generation_ms": {
+   "median": 9125.50889980048,
+   "max": 9125.50889980048
+  },
+  "prompt_tokens_mean": 816,
+  "ocr_ms_median": 693.6576999723911
+ },
+ "summary_by_variant": {
+  "scanned": {
+   "cases": 1,
+   "slips": 1,
+   "others": 0,
+   "requests_failed": 0,
+   "status_accuracy": 1.0,
+   "complete_rate": 1.0,
+   "field_accuracy": {
+    "employer_name": 1.0,
+    "employee_name": 1.0,
+    "employee_id": 1.0,
+    "pay_period": 1.0,
+    "currency": 1.0,
+    "gross_salary": 1.0,
+    "total_deductions": 1.0,
+    "net_salary": 1.0
+   },
+   "amount_outcomes": {
+    "correct_verified": 3,
+    "correct_unverified": 0,
+    "wrong_verified": 0,
+    "wrong_unverified": 0,
+    "missing": 0,
+    "expected_missing_ok": 0,
+    "expected_missing_filled": 0
+   },
+   "line_items": {
+    "precision_mean": 1.0,
+    "recall_mean": 1.0,
+    "all_matched": 1,
+    "unverified_items": 0
+   },
+   "reconciliation_agrees": 1,
+   "other_rejected": 0,
+   "generation_ms": {
+    "median": 9125.50889980048,
+    "max": 9125.50889980048
+   },
+   "prompt_tokens_mean": 816,
+   "ocr_ms_median": 693.6576999723911
+  }
+ },
+ "limitations": [
+  "Synthetic slips rendered by one script with two layouts and clean 200 DPI scans; real slips have more layouts, noise and skew.",
+  "`verified` is text verification (the value is on the cited line); `correct` is agreement with the spec. A wrong & verified amount is an OCR misread or a copy from the wrong real line, and the API cannot see it.",
+  "Line items are matched on normalized label and amount; a correct amount under a shortened label counts as missed.",
+  "The truth for an inconsistent slip is what it PRINTS; the reconciliation check, not the extraction, is expected to flag it.",
+  "One run on one machine with one provider model version; latencies include the provider's network time."
+ ]
+}
