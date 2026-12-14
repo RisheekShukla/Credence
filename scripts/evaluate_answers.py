@@ -317,7 +317,13 @@ def judge_folder(out_dir: Path, *, budget: CallBudget, repeat: int, shared_budge
                     calls["cached"] += 1
                     raw = cache[key]
                 else:
-                    budget.reserve(f"judge:{r['id']}:{attempt}")
+                    try:
+                        budget.reserve(f"judge:{r['id']}:{attempt}")
+                    except BudgetExceeded as exc:
+                        # No more provider calls: cached judgements later in the order are still collected.
+                        aborted = aborted or str(exc)
+                        judgements.append({"id": r["id"], "scores": None, "skipped": "judge not run: call budget exhausted", "cache_key": key})
+                        continue
                     if pause:
                         time.sleep(pause)
                     try:
@@ -342,9 +348,11 @@ def judge_folder(out_dir: Path, *, budget: CallBudget, repeat: int, shared_budge
                     print(f"  judge {r['id']:<4} C/F/Cm {scores['correctness']}/{scores['faithfulness']}/{scores['completeness']}"
                           + (f"  unsupported: {scores['unsupported_claims']}" if scores["unsupported_claims"] else ""))
             attempts.append(judgements)
-    except BudgetExceeded as exc:
+    except BudgetExceeded as exc:  # pragma: no cover - reserve is guarded above; kept as a safety net
         aborted = str(exc)
         print(f"  stopped: {exc}")
+    if aborted:
+        print(f"  budget: {aborted}")
     first = attempts[0] if attempts else []
     out["judge"] = {
         "rubric_version": JUDGE_RUBRIC_VERSION, "model": llm.identity.model, "provider": llm.identity.provider, "judged_utc": datetime.now(timezone.utc).isoformat(),

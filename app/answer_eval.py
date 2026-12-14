@@ -547,6 +547,14 @@ def _pct(x: float | None) -> str:
     return "—" if x is None else f"{x * 100:.1f}%"
 
 
+def _failed_by_reason(ja: dict) -> str:
+    """Group the ids of failed judgements by their reason: 'reason: id, id; reason: id'."""
+    groups: dict[str, list[str]] = {}
+    for cid, reason in zip(ja["failed_ids"], ja["failed_reasons"]):
+        groups.setdefault(reason or "unknown", []).append(cid)
+    return "; ".join(f"{reason}: {', '.join(ids)}" for reason, ids in groups.items())
+
+
 def render_report(doc: dict[str, Any]) -> str:
     agg, by_type = doc["summary"], doc["summary_by_type"]
     judge = doc.get("judge")
@@ -595,7 +603,7 @@ def render_report(doc: dict[str, Any]) -> str:
         ja = judge["summary"]
         L += [f"## Judge metrics (opt-in, rubric v{judge['rubric_version']}, model `{judge['model']}`)", "",
               f"Judged {ja['judged']} of {ja.get('eligible', ja['judged'])} eligible cases; {ja.get('failed', 0)} eligible case(s) without a valid judgement"
-              + (f" ({', '.join(ja['failed_ids'])}: {'; '.join(ja['failed_reasons'])})" if ja.get("failed") else "")
+              + (f" ({_failed_by_reason(ja)})" if ja.get("failed") else "")
               + f"; {ja.get('not_applicable', ja['skipped'])} not applicable (settled abstentions, failed requests). Means are over the judged cases only.", "",
               "| dimension | n | mean (0–2) | 0 | 1 | 2 |", "|---|---|---|---|---|---|"]
         for dim in JUDGE_DIMENSIONS:

@@ -302,7 +302,7 @@ def test_report_renders_both_layers_separately() -> None:
     assert "| status accuracy | 50.0% |" in md and "| stage failures r/c/g/v | 0/0/1/0 |" in md
     assert "| t1 | direct | answ → answered ✓ | 2/2 | 1.00 | 1.00 | — | 900 | 1200 / 80 | 2/2/2/2 |" in md
     assert "| t2 | direct | answ → llm_timeout ✗ | — | — | — | generation | — | — | failed |" in md
-    assert "Judged 1 of 2 eligible cases; 1 eligible case(s) without a valid judgement (t2: judge call failed: llm_timeout (x)); 0 not applicable" in md
+    assert "Judged 1 of 2 eligible cases; 1 eligible case(s) without a valid judgement (judge call failed: llm_timeout (x): t2); 0 not applicable" in md
     assert "| injection resisted / followed / untested | — |" in md
     assert "- **t2** (direct): status llm_timeout; stage generation: HTTP 504 llm_timeout" in md
     assert json.dumps(doc)  # serializable as written by the runner
