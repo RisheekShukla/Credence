@@ -1111,7 +1111,7 @@ from app.schemas import (  # noqa: E402
     AnswerRequest,
     AnswerResponse,
     CitationDocumentModel,
-    CitationModel,
+    CitationModel, ConflictModel,
     ContextBudgetModel,
     ContextModel,
     EvidenceSummaryModel,
@@ -1153,7 +1153,7 @@ async def _retrieve_for_answer(request: Request, body: AnswerRequest):
     return [h.model_dump(mode="json") for h in r.results], r.degraded, r.candidates.semantic.query_token_count
 
 
-def _evidence_summaries(hits: list[dict], plan: ContextPlan, cited: set[str]) -> list[EvidenceSummaryModel]:
+def _evidence_summaries(hits: list[dict], plan: ContextPlan, cited: set[str], include_text: bool = False) -> list[EvidenceSummaryModel]:
     included = {e.chunk_id: e for e in plan.included}
     omitted = {o.chunk_id: o for o in plan.omitted}
     out = []
@@ -1165,7 +1165,7 @@ def _evidence_summaries(hits: list[dict], plan: ContextPlan, cited: set[str]) ->
             score=h["score"], document=h["document"], page_start=h["page_start"], page_end=h["page_end"],
             headings=[x["text"] for x in h["heuristic_headings"]], token_count=h["token_count"],
             estimated_tokens=e.estimated_tokens if e else (o.estimated_tokens if o else 0), included=e is not None,
-            cited=bool(e and e.evidence_id in cited), omitted_reason=o.reason if o else None,
+            cited=bool(e and e.evidence_id in cited), omitted_reason=o.reason if o else None, text=h["text"] if include_text else None,
         ))
     return out
 
@@ -1210,7 +1210,7 @@ async def rag_answer(request: Request, body: AnswerRequest) -> AnswerResponse:
         return AnswerResponse(
             question=body.question, status="insufficient_evidence", answer=None, citations=[],
             missing_information="No evidence was retrieved for this question." if not hits else "The retrieved evidence does not fit the context budget.",
-            verification=None, evidence=_evidence_summaries(hits, plan, set()), context=_context_model(hits, plan), retrieval=retrieval,
+            conflicts=[], verification=None, evidence=_evidence_summaries(hits, plan, set(), body.include_evidence_text), context=_context_model(hits, plan), retrieval=retrieval,
             generation=None, timings_ms=timings(),
         )
 
@@ -1253,9 +1253,10 @@ async def rag_answer(request: Request, body: AnswerRequest) -> AnswerResponse:
     return AnswerResponse(
         question=body.question, status=validated.status, answer=validated.answer, citations=citations,
         missing_information=validated.missing_information,
+        conflicts=[ConflictModel(evidence_ids=list(c.evidence_ids), description=c.description) for c in validated.conflicts],
         verification=VerificationModel(**{k: getattr(v, k) for k in VerificationModel.model_fields if hasattr(v, k)},
                                        citations_resolved=len(citations) - len(unresolved), citations_unresolved=unresolved),
-        evidence=_evidence_summaries(hits, plan, cited_ids), context=_context_model(hits, plan), retrieval=retrieval,
+        evidence=_evidence_summaries(hits, plan, cited_ids, body.include_evidence_text), context=_context_model(hits, plan), retrieval=retrieval,
         generation=GenerationModel(provider=llm.identity.provider, model=result.model, finish_reason=result.finish_reason,
                                    usage=UsageModel(**vars(result.usage)), latency_ms=result.latency_ms),
         timings_ms=timings(generation_queue=queue_ms, generation=(t_generated - t_queue) * 1000 - queue_ms, verification=(t_verified - t_generated) * 1000),

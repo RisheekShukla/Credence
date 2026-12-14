@@ -75,7 +75,7 @@ def test_answer_is_grounded_in_the_semantic_top_k_and_citations_are_resolved_fro
     prompt = call["prompt"]
     for h in semantic:
         assert h["text"] in prompt.evidence
-    assert prompt.question == f"QUESTION:\n{QUESTION}" and QUESTION not in prompt.system and call["schema"]["required"] == ["status", "answer", "citations", "missing_information"]
+    assert prompt.question == f"QUESTION:\n{QUESTION}" and QUESTION not in prompt.system and call["schema"]["required"] == ["status", "answer", "citations", "missing_information", "conflicts"]
     assert call["max_output_tokens"] == api.LLM_MAX_OUTPUT_TOKENS
 
     # Validated answer: structured citation (quote verified) + inline-only citation; metadata from PostgreSQL, not from the model.
@@ -97,6 +97,11 @@ def test_answer_is_grounded_in_the_semantic_top_k_and_citations_are_resolved_fro
     assert body["generation"]["provider"] == "fake" and body["generation"]["usage"]["prompt_tokens"] > 100 and body["generation"]["finish_reason"] == "STOP"
     t = body["timings_ms"]
     assert t["total"] >= t["retrieval"] + t["context"] + t["generation"] and t["generation_queue"] >= 0
+    assert all(e["text"] is None for e in body["evidence"])  # chunk text is not returned unless asked for
+
+    rag_client.llm.responses.append(answer(text=f"You have thirty days [{refund}].", citations=[{"evidence_id": refund, "quote": None}]))
+    with_text = ask(rag_client, include_evidence_text=True).json()
+    assert [e["text"] for e in with_text["evidence"]] == [h["text"] for h in semantic[:5]]  # the exact chunk text, in evidence order
 
 
 def test_a_document_deleted_during_generation_is_reported_not_invented(rag_client: TestClient, db_conn, db_url) -> None:
@@ -135,6 +140,27 @@ def test_invalid_references_and_leaky_insufficient_status_are_not_returned(rag_c
     body = ask(rag_client, top_k=2).json()
     assert body["status"] == "insufficient_evidence" and body["answer"] is None and body["citations"] == [] and body["missing_information"] == "not in the policy"
     assert body["verification"]["fields_dropped"] == ["answer", "citations"] and body["verification"]["downgraded"] is False
+
+
+def test_reported_conflicts_reach_the_response_with_an_adjusted_status(rag_client: TestClient, db_conn) -> None:
+    """End to end through the endpoint: a model output that lists two evidence blocks as
+    conflicting comes back as partially_answered with the conflict, the reviewer note and
+    the adjustment recorded; the cited chunks are still resolved from the database."""
+    corpus(db_conn)
+    scripted = answer(text="E1 allows thirty days [E1]; E2 allows fourteen [E2].", citations=[{"evidence_id": "E1", "quote": None}, {"evidence_id": "E2", "quote": None}])
+    scripted["conflicts"] = [{"evidence_ids": ["E2", "E1"], "description": "The refund window differs."}]
+    rag_client.llm.responses.append(scripted)
+    body = ask(rag_client, top_k=2).json()
+    assert body["status"] == "partially_answered" and body["answer"] == scripted["answer"]
+    assert body["conflicts"] == [{"evidence_ids": ["E1", "E2"], "description": "The refund window differs."}]
+    assert "human reviewer must determine" in body["missing_information"] and "E1, E2" in body["missing_information"]
+    v = body["verification"]
+    assert v["model_status"] == "answered" and v["status_adjusted"] is True and v["status_adjusted_reason"] == "conflicting_evidence"
+    assert (v["conflicts_reported"], v["conflicts_invalid"], v["conflicts_dropped"], v["downgraded"]) == (1, [], 0, False)
+    assert [c["evidence_id"] for c in body["citations"]] == ["E1", "E2"] and all(c["resolved"] for c in body["citations"])
+
+    rag_client.llm.responses.append(answer(text="Thirty days [E1].", citations=[{"evidence_id": "E1", "quote": None}]))
+    assert ask(rag_client, top_k=2).json()["conflicts"] == []  # no conflict reported: the field is an empty list, status untouched
 
 
 def test_empty_context_never_calls_the_model(rag_client: TestClient, db_conn, monkeypatch) -> None:
