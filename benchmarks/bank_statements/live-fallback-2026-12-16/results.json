@@ -1,0 +1,1644 @@
+{
+ "run": {
+  "label": "live-fallback-2026-12-16",
+  "at_utc": "2026-12-16T05:18:10.369323+00:00",
+  "base_url": "http://127.0.0.1:8016",
+  "variants": [
+   "native"
+  ],
+  "ids": [
+   "b06",
+   "b10",
+   "b11"
+  ],
+  "classify": false,
+  "fallback": true,
+  "calls": {
+   "max": 10,
+   "used": 3,
+   "log": [
+    {
+     "case": "b06_native",
+     "calls": 1
+    },
+    {
+     "case": "b10_native",
+     "calls": 1
+    },
+    {
+     "case": "b11_native",
+     "calls": 1
+    }
+   ]
+  },
+  "aborted": null,
+  "pause_seconds": 3.0
+ },
+ "provenance": {
+  "commit": "73181e8d91",
+  "dirty": true,
+  "specs": "26b49a7a5ffa",
+  "model": "gemini/gemini-3.5-flash-lite",
+  "ocr": "eng@300dpi",
+  "limits": "{\"max_pages\":80,\"max_ocr_pages\":40,\"read_batch_pages\":10,\"max_transactions\":5000,\"deadline_seconds\":120.0,\"deadline_soft\":true,\"max_fallback_pages\":5,\"classify_batch\":40,\"max_provider_calls\":15,\"max_output_tokens\":4096}"
+ },
+ "results": [
+  {
+   "id": "b06",
+   "variant": "native",
+   "kind": "statement",
+   "http_status": 200,
+   "error_code": null,
+   "status": "extracted_with_issues",
+   "status_ok": true,
+   "unfinished": [],
+   "transactions": {
+    "expected": 5,
+    "extracted_ok": 5,
+    "matched": 5,
+    "precision": 1.0,
+    "recall": 1.0,
+    "description_accuracy": 1.0,
+    "date_accuracy": 1.0,
+    "missed": [],
+    "spurious": [],
+    "fallback_accepted": 0,
+    "fallback_extended": 0
+   },
+   "coverage": {
+    "completeness": "partial",
+    "expected_completeness": "partial",
+    "completeness_ok": true,
+    "unparsed_rows": 0,
+    "expected_unparsed_rows": 0,
+    "suspected_skipped_rows": 0,
+    "expected_suspected_skipped_rows": 0,
+    "ambiguous": 1,
+    "expected_ambiguous": 1,
+    "ambiguous_indexes": [
+     3
+    ],
+    "pages": 1,
+    "expected_pages": null,
+    "inherited_pages": [],
+    "expected_inherited_pages": null,
+    "date_format": "dmy_text",
+    "expected_date_format": "dmy_text",
+    "agrees": true
+   },
+   "reconciliation": {
+    "running_failures": 0,
+    "expected_running_failures": 0,
+    "running_failed_indexes": [],
+    "expected_running_failed_indexes": null,
+    "running_not_checked": 2,
+    "expected_running_not_checked": 2,
+    "running_passed": 4,
+    "page_transition_failures": 0,
+    "global": "not_checked",
+    "expected_global": "not_checked",
+    "consistent": false,
+    "agrees": true
+   },
+   "classification": null,
+   "complete": true,
+   "document": {
+    "pages": 1,
+    "pages_native": 1,
+    "pages_ocr": 0,
+    "ocr_ms_total": 0.0
+   },
+   "provider_calls": 1,
+   "timings_ms": {
+    "read_queue": 0.019700266420841217,
+    "read": 50.73559982702136,
+    "layout": 0.26539992541074753,
+    "parse": 1.1187000200152397,
+    "fallback": 4150.520999915898,
+    "classify": 0.01969980075955391,
+    "reconcile": 0.23039989173412323,
+    "total": 4203.010200057179
+   }
+  },
+  {
+   "id": "b10",
+   "variant": "native",
+   "kind": "statement",
+   "http_status": 200,
+   "error_code": null,
+   "status": "extracted_with_issues",
+   "status_ok": true,
+   "unfinished": [],
+   "transactions": {
+    "expected": 5,
+    "extracted_ok": 5,
+    "matched": 5,
+    "precision": 1.0,
+    "recall": 1.0,
+    "description_accuracy": 1.0,
+    "date_accuracy": 1.0,
+    "missed": [],
+    "spurious": [],
+    "fallback_accepted": 0,
+    "fallback_extended": 0
+   },
+   "coverage": {
+    "completeness": "partial",
+    "expected_completeness": "partial",
+    "completeness_ok": true,
+    "unparsed_rows": 1,
+    "expected_unparsed_rows": 1,
+    "suspected_skipped_rows": 1,
+    "expected_suspected_skipped_rows": 1,
+    "ambiguous": 0,
+    "expected_ambiguous": 0,
+    "ambiguous_indexes": [],
+    "pages": 1,
+    "expected_pages": null,
+    "inherited_pages": [],
+    "expected_inherited_pages": null,
+    "date_format": "dmy_text",
+    "expected_date_format": "dmy_text",
+    "agrees": true
+   },
+   "reconciliation": {
+    "running_failures": 0,
+    "expected_running_failures": 0,
+    "running_failed_indexes": [],
+    "expected_running_failed_indexes": null,
+    "running_not_checked": 1,
+    "expected_running_not_checked": 1,
+    "running_passed": 4,
+    "page_transition_failures": 0,
+    "global": "not_checked",
+    "expected_global": "not_checked",
+    "consistent": false,
+    "agrees": true
+   },
+   "classification": null,
+   "complete": true,
+   "document": {
+    "pages": 1,
+    "pages_native": 1,
+    "pages_ocr": 0,
+    "ocr_ms_total": 0.0
+   },
+   "provider_calls": 1,
+   "timings_ms": {
+    "read_queue": 0.01620035618543625,
+    "read": 11.66269974783063,
+    "layout": 0.34740008413791656,
+    "parse": 1.2564999051392078,
+    "fallback": 5228.607600089163,
+    "classify": 0.02150004729628563,
+    "reconcile": 0.1972997561097145,
+    "total": 5242.161399684846
+   }
+  },
+  {
+   "id": "b11",
+   "variant": "native",
+   "kind": "statement",
+   "http_status": 200,
+   "error_code": null,
+   "status": "extracted_with_issues",
+   "status_ok": true,
+   "unfinished": [],
+   "transactions": {
+    "expected": 4,
+    "extracted_ok": 4,
+    "matched": 4,
+    "precision": 1.0,
+    "recall": 1.0,
+    "description_accuracy": 1.0,
+    "date_accuracy": 1.0,
+    "missed": [],
+    "spurious": [],
+    "fallback_accepted": 0,
+    "fallback_extended": 0
+   },
+   "coverage": {
+    "completeness": "partial",
+    "expected_completeness": "partial",
+    "completeness_ok": true,
+    "unparsed_rows": 1,
+    "expected_unparsed_rows": 1,
+    "suspected_skipped_rows": 1,
+    "expected_suspected_skipped_rows": 1,
+    "ambiguous": 0,
+    "expected_ambiguous": 0,
+    "ambiguous_indexes": [],
+    "pages": 1,
+    "expected_pages": null,
+    "inherited_pages": [],
+    "expected_inherited_pages": null,
+    "date_format": "dmy_text",
+    "expected_date_format": "dmy_text",
+    "agrees": true
+   },
+   "reconciliation": {
+    "running_failures": 0,
+    "expected_running_failures": 0,
+    "running_failed_indexes": [],
+    "expected_running_failed_indexes": null,
+    "running_not_checked": 1,
+    "expected_running_not_checked": 1,
+    "running_passed": 3,
+    "page_transition_failures": 0,
+    "global": "not_checked",
+    "expected_global": "not_checked",
+    "consistent": false,
+    "agrees": true
+   },
+   "classification": null,
+   "complete": true,
+   "document": {
+    "pages": 1,
+    "pages_native": 1,
+    "pages_ocr": 0,
+    "ocr_ms_total": 0.0
+   },
+   "provider_calls": 1,
+   "timings_ms": {
+    "read_queue": 0.015299301594495773,
+    "read": 8.012700825929642,
+    "layout": 0.20249979570508003,
+    "parse": 1.3562003150582314,
+    "fallback": 1878.2052998431027,
+    "classify": 0.03150012344121933,
+    "reconcile": 0.33849989995360374,
+    "total": 1888.2263996638358
+   }
+  }
+ ],
+ "responses": {
+  "b06_native": {
+   "http_status": 200,
+   "body": {
+    "filename": "b06_native.pdf",
+    "status": "extracted_with_issues",
+    "unfinished": [],
+    "document": {
+     "pages": 1,
+     "pages_native": 1,
+     "pages_ocr": 0,
+     "ocr_ms_total": 0.0,
+     "page_details": [
+      {
+       "page_number": 1,
+       "source": "native",
+       "words": 112,
+       "lines": 18,
+       "native_chars": 659,
+       "ocr_ms": null
+      }
+     ]
+    },
+    "text": null,
+    "layout": "split",
+    "date_format": "dmy_text",
+    "period": {
+     "start": "2026-02-01",
+     "end": "2026-02-28"
+    },
+    "currency": "INR",
+    "fields": {
+     "account_holder": {
+      "value": "Neha Kulkarni",
+      "ref": "p1:L3"
+     },
+     "account_number": {
+      "value": "XXXXXX1194",
+      "ref": "p1:L4"
+     },
+     "statement_period": {
+      "value": "01 Feb 2026 to 28 Feb 2026",
+      "ref": "p1:L5"
+     },
+     "currency": {
+      "value": "INR",
+      "ref": "p1:L6"
+     }
+    },
+    "pages": [
+     {
+      "page_number": 1,
+      "column_map": "detected",
+      "map_reason": null,
+      "columns": [
+       {
+        "role": "date",
+        "x0": 0.0,
+        "x1": 96.25299453735352,
+        "header": "Date"
+       },
+       {
+        "role": "description",
+        "x0": 96.25299453735352,
+        "x1": 258.2522430419922,
+        "header": "Description"
+       },
+       {
+        "role": "debit",
+        "x0": 258.2522430419922,
+        "x1": 415.37474822998047,
+        "header": "Debit"
+       },
+       {
+        "role": "credit",
+        "x0": 415.37474822998047,
+        "x1": 497.3710250854492,
+        "header": "Credit"
+       },
+       {
+        "role": "balance",
+        "x0": 497.3710250854492,
+        "x1": 595.0,
+        "header": "Balance"
+       }
+      ],
+      "table_rows": 6,
+      "date_rows": 6,
+      "transactions": 6,
+      "continuation_rows": 0,
+      "unparsed_rows": 0
+     }
+    ],
+    "balances": [
+     {
+      "kind": "opening",
+      "page": 1,
+      "ref": "p1:L7",
+      "value": "52000.00"
+     },
+     {
+      "kind": "closing",
+      "page": 1,
+      "ref": "p1:L15",
+      "value": "80810.00"
+     },
+     {
+      "kind": "total_debits",
+      "page": 1,
+      "ref": "p1:L16",
+      "value": "61430.00"
+     },
+     {
+      "kind": "total_credits",
+      "page": 1,
+      "ref": "p1:L16",
+      "value": "90240.00"
+     }
+    ],
+    "transactions": [
+     {
+      "index": 1,
+      "page": 1,
+      "lines": [
+       "p1:L9"
+      ],
+      "date_raw": "01 Feb 2026",
+      "date": "2026-02-01",
+      "description": "NEFT CR/NORTHSTAR AMC/CONSULTING FEE",
+      "reference": null,
+      "debit": null,
+      "credit": "90000.00",
+      "amount": null,
+      "balance": "142000.00",
+      "direction": "credit",
+      "status": "ok",
+      "issue": null,
+      "source": "deterministic",
+      "extended_by_fallback": false,
+      "category": null,
+      "category_confidence": null,
+      "category_status": null,
+      "category_reason": null
+     },
+     {
+      "index": 2,
+      "page": 1,
+      "lines": [
+       "p1:L10"
+      ],
+      "date_raw": "04 Feb 2026",
+      "date": "2026-02-04",
+      "description": "RENT/UPI/Office Space Pvt Ltd",
+      "reference": null,
+      "debit": "35000.00",
+      "credit": null,
+      "amount": null,
+      "balance": "107000.00",
+      "direction": "debit",
+      "status": "ok",
+      "issue": null,
+      "source": "deterministic",
+      "extended_by_fallback": false,
+      "category": null,
+      "category_confidence": null,
+      "category_status": null,
+      "category_reason": null
+     },
+     {
+      "index": 3,
+      "page": 1,
+      "lines": [
+       "p1:L11"
+      ],
+      "date_raw": "08 Feb 2026",
+      "date": "2026-02-08",
+      "description": "ATM WDL/MUM-BANDRA-02/CASH",
+      "reference": null,
+      "debit": null,
+      "credit": null,
+      "amount": null,
+      "balance": "96750.00",
+      "direction": null,
+      "status": "ambiguous",
+      "issue": "unreadable cell(s): '1O,250.00' under debit; no debit or credit; fallback rejected: debit '1O,250.00' is not a complete monetary value",
+      "source": "deterministic",
+      "extended_by_fallback": false,
+      "category": null,
+      "category_confidence": null,
+      "category_status": null,
+      "category_reason": null
+     },
+     {
+      "index": 4,
+      "page": 1,
+      "lines": [
+       "p1:L12"
+      ],
+      "date_raw": "12 Feb 2026",
+      "date": "2026-02-12",
+      "description": "UPI/DR/Rajesh Kirana Store",
+      "reference": null,
+      "debit": "1980.00",
+      "credit": null,
+      "amount": null,
+      "balance": "94770.00",
+      "direction": "debit",
+      "status": "ok",
+      "issue": null,
+      "source": "deterministic",
+      "extended_by_fallback": false,
+      "category": null,
+      "category_confidence": null,
+      "category_status": null,
+      "category_reason": null
+     },
+     {
+      "index": 5,
+      "page": 1,
+      "lines": [
+       "p1:L13"
+      ],
+      "date_raw": "20 Feb 2026",
+      "date": "2026-02-20",
+      "description": "EMI/CAR LOAN/C-2210",
+      "reference": null,
+      "debit": "14200.00",
+      "credit": null,
+      "amount": null,
+      "balance": "80570.00",
+      "direction": "debit",
+      "status": "ok",
+      "issue": null,
+      "source": "deterministic",
+      "extended_by_fallback": false,
+      "category": null,
+      "category_confidence": null,
+      "category_status": null,
+      "category_reason": null
+     },
+     {
+      "index": 6,
+      "page": 1,
+      "lines": [
+       "p1:L14"
+      ],
+      "date_raw": "28 Feb 2026",
+      "date": "2026-02-28",
+      "description": "INTEREST CREDIT/SAVINGS",
+      "reference": null,
+      "debit": null,
+      "credit": "240.00",
+      "amount": null,
+      "balance": "80810.00",
+      "direction": "credit",
+      "status": "ok",
+      "issue": null,
+      "source": "deterministic",
+      "extended_by_fallback": false,
+      "category": null,
+      "category_confidence": null,
+      "category_status": null,
+      "category_reason": null
+     }
+    ],
+    "coverage": {
+     "pages_read": 1,
+     "pages_with_table": 1,
+     "pages_without_column_map": [],
+     "table_rows": 6,
+     "transactions_ok": 5,
+     "transactions_ambiguous": 1,
+     "continuation_rows": 0,
+     "unparsed_rows": [],
+     "suspected_skipped_rows": 0,
+     "completeness": "partial",
+     "reasons": [
+      "1 ambiguous transaction(s)"
+     ],
+     "note": "complete = every row inside the detected transaction tables was parsed into a transaction; it does not prove that the statement lists every transaction of the account."
+    },
+    "reconciliation": {
+     "running": {
+      "checked": 4,
+      "passed": 4,
+      "failed": [],
+      "not_checked": [
+       {
+        "transaction": 3,
+        "ref": "p1:L11",
+        "result": "not_checked",
+        "expected": null,
+        "reported": "96750.00",
+        "difference": null,
+        "reason": "transaction ambiguous: unreadable cell(s): '1O,250.00' under debit; no debit or credit; fallback rejected: debit '1O,250.00' is not a complete monetary value"
+       },
+       {
+        "transaction": 4,
+        "ref": "p1:L12",
+        "result": "not_checked",
+        "expected": null,
+        "reported": "94770.00",
+        "difference": null,
+        "reason": "previous transaction ambiguous: unreadable cell(s): '1O,250.00' under debit; no debit or credit; fallback rejected: debit '1O,250.00' is not a complete monetary value"
+       }
+      ]
+     },
+     "page_transitions": {
+      "checked": 0,
+      "passed": 0,
+      "failed": [],
+      "not_checked": []
+     },
+     "global_check": {
+      "result": "not_checked",
+      "opening": "52000.00",
+      "total_credits": "90240.00",
+      "total_debits": "51180.00",
+      "computed_closing": null,
+      "reported_closing": "80810.00",
+      "difference": null,
+      "reason": "coverage incomplete: 1 ambiguous transaction(s)",
+      "transactions_summed": 5
+     },
+     "consistent": false,
+     "note": "pass = the printed balances and amounts are arithmetically consistent; it does not prove that the statement is complete. Ambiguous transactions and unparsed rows break the running chain and block the global check; they are never counted as zero."
+    },
+    "aggregates": {
+     "basis": {
+      "transactions": 5,
+      "credits": 2,
+      "debits": 3,
+      "total_credits": "90240.00",
+      "total_debits": "51180.00",
+      "net": "39060.00"
+     },
+     "excluded_ambiguous": 1,
+     "excluded_unparsed_rows": 0,
+     "by_month": {
+      "2026-02": {
+       "transactions": 5,
+       "credits": 2,
+       "debits": 3,
+       "total_credits": "90240.00",
+       "total_debits": "51180.00",
+       "net": "39060.00"
+      }
+     },
+     "undated": 0,
+     "by_category": null,
+     "unclassified": null,
+     "largest_credit": {
+      "index": 1,
+      "amount": "90000.00",
+      "description": "NEFT CR/NORTHSTAR AMC/CONSULTING FEE"
+     },
+     "largest_debit": {
+      "index": 2,
+      "amount": "35000.00",
+      "description": "RENT/UPI/Office Space Pvt Ltd"
+     },
+     "note": "Totals cover parsed transactions with one direction and a balance; ambiguous transactions and unparsed rows are excluded, never counted as zero. See coverage before reading these as the account's activity."
+    },
+    "fallback": {
+     "requested": true,
+     "pages_eligible": [
+      1
+     ],
+     "pages_attempted": [
+      1
+     ],
+     "pages_skipped": [],
+     "accepted": 0,
+     "extended": 0,
+     "rejected": 1,
+     "pages": [
+      {
+       "page": 1,
+       "candidates": [
+        "p1:L11"
+       ],
+       "accepted": 0,
+       "extended": 0,
+       "rejected": [
+        {
+         "lines": [
+          "p1:L11"
+         ],
+         "reason": "debit '1O,250.00' is not a complete monetary value"
+        }
+       ],
+       "error": null
+      }
+     ]
+    },
+    "classification": {
+     "requested": false,
+     "eligible": 0,
+     "batches_total": 0,
+     "batches_done": 0,
+     "classified": 0,
+     "uncertain": 0,
+     "unclassified": 0,
+     "budget_exhausted": false,
+     "categories": [
+      "salary",
+      "business_income",
+      "interest",
+      "refund",
+      "transfer_in",
+      "transfer_out",
+      "loan_emi",
+      "rent",
+      "utilities",
+      "card_payment",
+      "purchase",
+      "cash_withdrawal",
+      "bank_charge",
+      "tax",
+      "insurance",
+      "investment",
+      "cash_deposit",
+      "other"
+     ]
+    },
+    "provider_calls": [
+     {
+      "purpose": "fallback",
+      "target": "page 1",
+      "model": "gemini-3.5-flash-lite",
+      "usage": {
+       "prompt_tokens": 900,
+       "output_tokens": 130,
+       "thoughts_tokens": null,
+       "total_tokens": 1030
+      },
+      "latency_ms": 4116.183700039983,
+      "error": null
+     }
+    ],
+    "provider_calls_max": 10,
+    "deadline": {
+     "seconds": 120.0,
+     "soft": true,
+     "expired": false,
+     "elapsed_ms": 4203.2673000358045
+    },
+    "timings_ms": {
+     "read_queue": 0.019700266420841217,
+     "read": 50.73559982702136,
+     "layout": 0.26539992541074753,
+     "parse": 1.1187000200152397,
+     "fallback": 4150.520999915898,
+     "classify": 0.01969980075955391,
+     "reconcile": 0.23039989173412323,
+     "total": 4203.010200057179
+    }
+   },
+   "client_latency_ms": 4223.379599861801
+  },
+  "b10_native": {
+   "http_status": 200,
+   "body": {
+    "filename": "b10_native.pdf",
+    "status": "extracted_with_issues",
+    "unfinished": [],
+    "document": {
+     "pages": 1,
+     "pages_native": 1,
+     "pages_ocr": 0,
+     "ocr_ms_total": 0.0,
+     "page_details": [
+      {
+       "page_number": 1,
+       "source": "native",
+       "words": 109,
+       "lines": 18,
+       "native_chars": 654,
+       "ocr_ms": null
+      }
+     ]
+    },
+    "text": null,
+    "layout": "split",
+    "date_format": "dmy_text",
+    "period": {
+     "start": "2026-03-01",
+     "end": "2026-03-31"
+    },
+    "currency": "INR",
+    "fields": {
+     "account_holder": {
+      "value": "Neha Kulkarni",
+      "ref": "p1:L3"
+     },
+     "account_number": {
+      "value": "XXXXXX1194",
+      "ref": "p1:L4"
+     },
+     "statement_period": {
+      "value": "01 Mar 2026 to 31 Mar 2026",
+      "ref": "p1:L5"
+     },
+     "currency": {
+      "value": "INR",
+      "ref": "p1:L6"
+     }
+    },
+    "pages": [
+     {
+      "page_number": 1,
+      "column_map": "detected",
+      "map_reason": null,
+      "columns": [
+       {
+        "role": "date",
+        "x0": 0.0,
+        "x1": 96.25299453735352,
+        "header": "Date"
+       },
+       {
+        "role": "description",
+        "x0": 96.25299453735352,
+        "x1": 258.2522430419922,
+        "header": "Description"
+       },
+       {
+        "role": "debit",
+        "x0": 258.2522430419922,
+        "x1": 415.37474822998047,
+        "header": "Debit"
+       },
+       {
+        "role": "credit",
+        "x0": 415.37474822998047,
+        "x1": 497.3710250854492,
+        "header": "Credit"
+       },
+       {
+        "role": "balance",
+        "x0": 497.3710250854492,
+        "x1": 595.0,
+        "header": "Balance"
+       }
+      ],
+      "table_rows": 6,
+      "date_rows": 5,
+      "transactions": 5,
+      "continuation_rows": 0,
+      "unparsed_rows": 1
+     }
+    ],
+    "balances": [
+     {
+      "kind": "opening",
+      "page": 1,
+      "ref": "p1:L7",
+      "value": "61000.00"
+     },
+     {
+      "kind": "closing",
+      "page": 1,
+      "ref": "p1:L15",
+      "value": "90060.00"
+     },
+     {
+      "kind": "total_debits",
+      "page": 1,
+      "ref": "p1:L16",
+      "value": "61180.00"
+     },
+     {
+      "kind": "total_credits",
+      "page": 1,
+      "ref": "p1:L16",
+      "value": "90240.00"
+     }
+    ],
+    "transactions": [
+     {
+      "index": 1,
+      "page": 1,
+      "lines": [
+       "p1:L9"
+      ],
+      "date_raw": "01 Mar 2026",
+      "date": "2026-03-01",
+      "description": "NEFT CR/NORTHSTAR AMC/CONSULTING FEE",
+      "reference": null,
+      "debit": null,
+      "credit": "90000.00",
+      "amount": null,
+      "balance": "151000.00",
+      "direction": "credit",
+      "status": "ok",
+      "issue": null,
+      "source": "deterministic",
+      "extended_by_fallback": false,
+      "category": null,
+      "category_confidence": null,
+      "category_status": null,
+      "category_reason": null
+     },
+     {
+      "index": 2,
+      "page": 1,
+      "lines": [
+       "p1:L10"
+      ],
+      "date_raw": "04 Mar 2026",
+      "date": "2026-03-04",
+      "description": "RENT/UPI/Office Space Pvt Ltd",
+      "reference": null,
+      "debit": "35000.00",
+      "credit": null,
+      "amount": null,
+      "balance": "116000.00",
+      "direction": "debit",
+      "status": "ok",
+      "issue": null,
+      "source": "deterministic",
+      "extended_by_fallback": false,
+      "category": null,
+      "category_confidence": null,
+      "category_status": null,
+      "category_reason": null
+     },
+     {
+      "index": 3,
+      "page": 1,
+      "lines": [
+       "p1:L11"
+      ],
+      "date_raw": "08 Mar 2026",
+      "date": "2026-03-08",
+      "description": "ATM WDL/MUM-BANDRA-02/CASH",
+      "reference": null,
+      "debit": "10000.00",
+      "credit": null,
+      "amount": null,
+      "balance": "106000.00",
+      "direction": "debit",
+      "status": "ok",
+      "issue": null,
+      "source": "deterministic",
+      "extended_by_fallback": false,
+      "category": null,
+      "category_confidence": null,
+      "category_status": null,
+      "category_reason": null
+     },
+     {
+      "index": 4,
+      "page": 1,
+      "lines": [
+       "p1:L13"
+      ],
+      "date_raw": "20 Mar 2026",
+      "date": "2026-03-20",
+      "description": "EMI/CAR LOAN/C-2210",
+      "reference": null,
+      "debit": "14200.00",
+      "credit": null,
+      "amount": null,
+      "balance": "89820.00",
+      "direction": "debit",
+      "status": "ok",
+      "issue": null,
+      "source": "deterministic",
+      "extended_by_fallback": false,
+      "category": null,
+      "category_confidence": null,
+      "category_status": null,
+      "category_reason": null
+     },
+     {
+      "index": 5,
+      "page": 1,
+      "lines": [
+       "p1:L14"
+      ],
+      "date_raw": "31 Mar 2026",
+      "date": "2026-03-31",
+      "description": "INTEREST CREDIT/SAVINGS",
+      "reference": null,
+      "debit": null,
+      "credit": "240.00",
+      "amount": null,
+      "balance": "90060.00",
+      "direction": "credit",
+      "status": "ok",
+      "issue": null,
+      "source": "deterministic",
+      "extended_by_fallback": false,
+      "category": null,
+      "category_confidence": null,
+      "category_status": null,
+      "category_reason": null
+     }
+    ],
+    "coverage": {
+     "pages_read": 1,
+     "pages_with_table": 1,
+     "pages_without_column_map": [],
+     "table_rows": 6,
+     "transactions_ok": 5,
+     "transactions_ambiguous": 0,
+     "continuation_rows": 0,
+     "unparsed_rows": [
+      {
+       "page": 1,
+       "ref": "p1:L12",
+       "text": "UPI/DR/Rajesh Kirana Store | 1,980.00 | - | 1,04,020.00",
+       "reason": "row holds amounts but does not start with a date; fallback rejected: date is not printed at the start of the first line",
+       "suspected_skipped_row": true
+      }
+     ],
+     "suspected_skipped_rows": 1,
+     "completeness": "partial",
+     "reasons": [
+      "1 unparsed row(s) inside the tables"
+     ],
+     "note": "complete = every row inside the detected transaction tables was parsed into a transaction; it does not prove that the statement lists every transaction of the account."
+    },
+    "reconciliation": {
+     "running": {
+      "checked": 4,
+      "passed": 4,
+      "failed": [],
+      "not_checked": [
+       {
+        "transaction": 4,
+        "ref": "p1:L13",
+        "result": "not_checked",
+        "expected": null,
+        "reported": "89820.00",
+        "difference": null,
+        "reason": "unparsed row between this and the previous transaction"
+       }
+      ]
+     },
+     "page_transitions": {
+      "checked": 0,
+      "passed": 0,
+      "failed": [],
+      "not_checked": []
+     },
+     "global_check": {
+      "result": "not_checked",
+      "opening": "61000.00",
+      "total_credits": "90240.00",
+      "total_debits": "59200.00",
+      "computed_closing": null,
+      "reported_closing": "90060.00",
+      "difference": null,
+      "reason": "coverage incomplete: 1 unparsed row(s) inside the tables",
+      "transactions_summed": 5
+     },
+     "consistent": false,
+     "note": "pass = the printed balances and amounts are arithmetically consistent; it does not prove that the statement is complete. Ambiguous transactions and unparsed rows break the running chain and block the global check; they are never counted as zero."
+    },
+    "aggregates": {
+     "basis": {
+      "transactions": 5,
+      "credits": 2,
+      "debits": 3,
+      "total_credits": "90240.00",
+      "total_debits": "59200.00",
+      "net": "31040.00"
+     },
+     "excluded_ambiguous": 0,
+     "excluded_unparsed_rows": 1,
+     "by_month": {
+      "2026-03": {
+       "transactions": 5,
+       "credits": 2,
+       "debits": 3,
+       "total_credits": "90240.00",
+       "total_debits": "59200.00",
+       "net": "31040.00"
+      }
+     },
+     "undated": 0,
+     "by_category": null,
+     "unclassified": null,
+     "largest_credit": {
+      "index": 1,
+      "amount": "90000.00",
+      "description": "NEFT CR/NORTHSTAR AMC/CONSULTING FEE"
+     },
+     "largest_debit": {
+      "index": 2,
+      "amount": "35000.00",
+      "description": "RENT/UPI/Office Space Pvt Ltd"
+     },
+     "note": "Totals cover parsed transactions with one direction and a balance; ambiguous transactions and unparsed rows are excluded, never counted as zero. See coverage before reading these as the account's activity."
+    },
+    "fallback": {
+     "requested": true,
+     "pages_eligible": [
+      1
+     ],
+     "pages_attempted": [
+      1
+     ],
+     "pages_skipped": [],
+     "accepted": 0,
+     "extended": 0,
+     "rejected": 1,
+     "pages": [
+      {
+       "page": 1,
+       "candidates": [
+        "p1:L12"
+       ],
+       "accepted": 0,
+       "extended": 0,
+       "rejected": [
+        {
+         "lines": [
+          "p1:L12"
+         ],
+         "reason": "date is not printed at the start of the first line"
+        }
+       ],
+       "error": null
+      }
+     ]
+    },
+    "classification": {
+     "requested": false,
+     "eligible": 0,
+     "batches_total": 0,
+     "batches_done": 0,
+     "classified": 0,
+     "uncertain": 0,
+     "unclassified": 0,
+     "budget_exhausted": false,
+     "categories": [
+      "salary",
+      "business_income",
+      "interest",
+      "refund",
+      "transfer_in",
+      "transfer_out",
+      "loan_emi",
+      "rent",
+      "utilities",
+      "card_payment",
+      "purchase",
+      "cash_withdrawal",
+      "bank_charge",
+      "tax",
+      "insurance",
+      "investment",
+      "cash_deposit",
+      "other"
+     ]
+    },
+    "provider_calls": [
+     {
+      "purpose": "fallback",
+      "target": "page 1",
+      "model": "gemini-3.5-flash-lite",
+      "usage": {
+       "prompt_tokens": 890,
+       "output_tokens": 73,
+       "thoughts_tokens": null,
+       "total_tokens": 963
+      },
+      "latency_ms": 5227.421999908984,
+      "error": null
+     }
+    ],
+    "provider_calls_max": 9,
+    "deadline": {
+     "seconds": 120.0,
+     "soft": true,
+     "expired": false,
+     "elapsed_ms": 5242.405599914491
+    },
+    "timings_ms": {
+     "read_queue": 0.01620035618543625,
+     "read": 11.66269974783063,
+     "layout": 0.34740008413791656,
+     "parse": 1.2564999051392078,
+     "fallback": 5228.607600089163,
+     "classify": 0.02150004729628563,
+     "reconcile": 0.1972997561097145,
+     "total": 5242.161399684846
+    }
+   },
+   "client_latency_ms": 5245.278100017458
+  },
+  "b11_native": {
+   "http_status": 200,
+   "body": {
+    "filename": "b11_native.pdf",
+    "status": "extracted_with_issues",
+    "unfinished": [],
+    "document": {
+     "pages": 1,
+     "pages_native": 1,
+     "pages_ocr": 0,
+     "ocr_ms_total": 0.0,
+     "page_details": [
+      {
+       "page_number": 1,
+       "source": "native",
+       "words": 110,
+       "lines": 17,
+       "native_chars": 609,
+       "ocr_ms": null
+      }
+     ]
+    },
+    "text": null,
+    "layout": "split",
+    "date_format": "dmy_text",
+    "period": {
+     "start": "2026-03-01",
+     "end": "2026-03-31"
+    },
+    "currency": "INR",
+    "fields": {
+     "account_holder": {
+      "value": "Arjun Mehta",
+      "ref": "p1:L3"
+     },
+     "account_number": {
+      "value": "XXXXXX7730",
+      "ref": "p1:L4"
+     },
+     "statement_period": {
+      "value": "01 Mar 2026 to 31 Mar 2026",
+      "ref": "p1:L5"
+     },
+     "currency": {
+      "value": "INR",
+      "ref": "p1:L6"
+     }
+    },
+    "pages": [
+     {
+      "page_number": 1,
+      "column_map": "detected",
+      "map_reason": null,
+      "columns": [
+       {
+        "role": "date",
+        "x0": 0.0,
+        "x1": 96.25299453735352,
+        "header": "Date"
+       },
+       {
+        "role": "description",
+        "x0": 96.25299453735352,
+        "x1": 258.2522430419922,
+        "header": "Description"
+       },
+       {
+        "role": "debit",
+        "x0": 258.2522430419922,
+        "x1": 415.37474822998047,
+        "header": "Debit"
+       },
+       {
+        "role": "credit",
+        "x0": 415.37474822998047,
+        "x1": 497.3710250854492,
+        "header": "Credit"
+       },
+       {
+        "role": "balance",
+        "x0": 497.3710250854492,
+        "x1": 595.0,
+        "header": "Balance"
+       }
+      ],
+      "table_rows": 5,
+      "date_rows": 4,
+      "transactions": 4,
+      "continuation_rows": 0,
+      "unparsed_rows": 1
+     }
+    ],
+    "balances": [
+     {
+      "kind": "opening",
+      "page": 1,
+      "ref": "p1:L7",
+      "value": "40000.00"
+     },
+     {
+      "kind": "closing",
+      "page": 1,
+      "ref": "p1:L14",
+      "value": "86768.10"
+     },
+     {
+      "kind": "total_debits",
+      "page": 1,
+      "ref": "p1:L15",
+      "value": "15420.10"
+     },
+     {
+      "kind": "total_credits",
+      "page": 1,
+      "ref": "p1:L15",
+      "value": "62188.20"
+     }
+    ],
+    "transactions": [
+     {
+      "index": 1,
+      "page": 1,
+      "lines": [
+       "p1:L9"
+      ],
+      "date_raw": "01 Mar 2026",
+      "date": "2026-03-01",
+      "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY FEB",
+      "reference": null,
+      "debit": null,
+      "credit": "62000.00",
+      "amount": null,
+      "balance": "102000.00",
+      "direction": "credit",
+      "status": "ok",
+      "issue": null,
+      "source": "deterministic",
+      "extended_by_fallback": false,
+      "category": null,
+      "category_confidence": null,
+      "category_status": null,
+      "category_reason": null
+     },
+     {
+      "index": 2,
+      "page": 1,
+      "lines": [
+       "p1:L10"
+      ],
+      "date_raw": "05 Mar 2026",
+      "date": "2026-03-05",
+      "description": "IMPS/DR/Vikram Shah/loan repay",
+      "reference": null,
+      "debit": "8000.00",
+      "credit": null,
+      "amount": null,
+      "balance": "94000.00",
+      "direction": "debit",
+      "status": "ok",
+      "issue": null,
+      "source": "deterministic",
+      "extended_by_fallback": false,
+      "category": null,
+      "category_confidence": null,
+      "category_status": null,
+      "category_reason": null
+     },
+     {
+      "index": 3,
+      "page": 1,
+      "lines": [
+       "p1:L12"
+      ],
+      "date_raw": "19 Mar 2026",
+      "date": "2026-03-19",
+      "description": "CARD PMT/VISA XX4411",
+      "reference": null,
+      "debit": "7420.10",
+      "credit": null,
+      "amount": null,
+      "balance": "86579.90",
+      "direction": "debit",
+      "status": "ok",
+      "issue": null,
+      "source": "deterministic",
+      "extended_by_fallback": false,
+      "category": null,
+      "category_confidence": null,
+      "category_status": null,
+      "category_reason": null
+     },
+     {
+      "index": 4,
+      "page": 1,
+      "lines": [
+       "p1:L13"
+      ],
+      "date_raw": "31 Mar 2026",
+      "date": "2026-03-31",
+      "description": "INTEREST CREDIT/SAVINGS",
+      "reference": null,
+      "debit": null,
+      "credit": "188.20",
+      "amount": null,
+      "balance": "86768.10",
+      "direction": "credit",
+      "status": "ok",
+      "issue": null,
+      "source": "deterministic",
+      "extended_by_fallback": false,
+      "category": null,
+      "category_confidence": null,
+      "category_status": null,
+      "category_reason": null
+     }
+    ],
+    "coverage": {
+     "pages_read": 1,
+     "pages_with_table": 1,
+     "pages_without_column_map": [],
+     "table_rows": 5,
+     "transactions_ok": 4,
+     "transactions_ambiguous": 0,
+     "continuation_rows": 0,
+     "unparsed_rows": [
+      {
+       "page": 1,
+       "ref": "p1:L11",
+       "text": "Instalment 3 of 12 of the personal loan agreed at 4500 per month",
+       "reason": "row holds amounts but does not start with a date",
+       "suspected_skipped_row": true
+      }
+     ],
+     "suspected_skipped_rows": 1,
+     "completeness": "partial",
+     "reasons": [
+      "1 unparsed row(s) inside the tables"
+     ],
+     "note": "complete = every row inside the detected transaction tables was parsed into a transaction; it does not prove that the statement lists every transaction of the account."
+    },
+    "reconciliation": {
+     "running": {
+      "checked": 3,
+      "passed": 3,
+      "failed": [],
+      "not_checked": [
+       {
+        "transaction": 3,
+        "ref": "p1:L12",
+        "result": "not_checked",
+        "expected": null,
+        "reported": "86579.90",
+        "difference": null,
+        "reason": "unparsed row between this and the previous transaction"
+       }
+      ]
+     },
+     "page_transitions": {
+      "checked": 0,
+      "passed": 0,
+      "failed": [],
+      "not_checked": []
+     },
+     "global_check": {
+      "result": "not_checked",
+      "opening": "40000.00",
+      "total_credits": "62188.20",
+      "total_debits": "15420.10",
+      "computed_closing": null,
+      "reported_closing": "86768.10",
+      "difference": null,
+      "reason": "coverage incomplete: 1 unparsed row(s) inside the tables",
+      "transactions_summed": 4
+     },
+     "consistent": false,
+     "note": "pass = the printed balances and amounts are arithmetically consistent; it does not prove that the statement is complete. Ambiguous transactions and unparsed rows break the running chain and block the global check; they are never counted as zero."
+    },
+    "aggregates": {
+     "basis": {
+      "transactions": 4,
+      "credits": 2,
+      "debits": 2,
+      "total_credits": "62188.20",
+      "total_debits": "15420.10",
+      "net": "46768.10"
+     },
+     "excluded_ambiguous": 0,
+     "excluded_unparsed_rows": 1,
+     "by_month": {
+      "2026-03": {
+       "transactions": 4,
+       "credits": 2,
+       "debits": 2,
+       "total_credits": "62188.20",
+       "total_debits": "15420.10",
+       "net": "46768.10"
+      }
+     },
+     "undated": 0,
+     "by_category": null,
+     "unclassified": null,
+     "largest_credit": {
+      "index": 1,
+      "amount": "62000.00",
+      "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY FEB"
+     },
+     "largest_debit": {
+      "index": 2,
+      "amount": "8000.00",
+      "description": "IMPS/DR/Vikram Shah/loan repay"
+     },
+     "note": "Totals cover parsed transactions with one direction and a balance; ambiguous transactions and unparsed rows are excluded, never counted as zero. See coverage before reading these as the account's activity."
+    },
+    "fallback": {
+     "requested": true,
+     "pages_eligible": [
+      1
+     ],
+     "pages_attempted": [
+      1
+     ],
+     "pages_skipped": [],
+     "accepted": 0,
+     "extended": 0,
+     "rejected": 0,
+     "pages": [
+      {
+       "page": 1,
+       "candidates": [
+        "p1:L11"
+       ],
+       "accepted": 0,
+       "extended": 0,
+       "rejected": [],
+       "error": null
+      }
+     ]
+    },
+    "classification": {
+     "requested": false,
+     "eligible": 0,
+     "batches_total": 0,
+     "batches_done": 0,
+     "classified": 0,
+     "uncertain": 0,
+     "unclassified": 0,
+     "budget_exhausted": false,
+     "categories": [
+      "salary",
+      "business_income",
+      "interest",
+      "refund",
+      "transfer_in",
+      "transfer_out",
+      "loan_emi",
+      "rent",
+      "utilities",
+      "card_payment",
+      "purchase",
+      "cash_withdrawal",
+      "bank_charge",
+      "tax",
+      "insurance",
+      "investment",
+      "cash_deposit",
+      "other"
+     ]
+    },
+    "provider_calls": [
+     {
+      "purpose": "fallback",
+      "target": "page 1",
+      "model": "gemini-3.5-flash-lite",
+      "usage": {
+       "prompt_tokens": 813,
+       "output_tokens": 9,
+       "thoughts_tokens": null,
+       "total_tokens": 822
+      },
+      "latency_ms": 1876.847299747169,
+      "error": null
+     }
+    ],
+    "provider_calls_max": 8,
+    "deadline": {
+     "seconds": 120.0,
+     "soft": true,
+     "expired": false,
+     "elapsed_ms": 1888.7600000016391
+    },
+    "timings_ms": {
+     "read_queue": 0.015299301594495773,
+     "read": 8.012700825929642,
+     "layout": 0.20249979570508003,
+     "parse": 1.3562003150582314,
+     "fallback": 1878.2052998431027,
+     "classify": 0.03150012344121933,
+     "reconcile": 0.33849989995360374,
+     "total": 1888.2263996638358
+    }
+   },
+   "client_latency_ms": 1893.0071000941098
+  }
+ },
+ "summary": {
+  "cases": 3,
+  "statements": 3,
+  "others": 0,
+  "requests_failed": 0,
+  "cases_passed": 3,
+  "complete_rate": 1.0,
+  "transactions": {
+   "expected": 14,
+   "matched": 14,
+   "extracted_ok": 14,
+   "spurious": 0,
+   "missed": 0,
+   "precision_mean": 1.0,
+   "recall_mean": 1.0,
+   "description_accuracy_mean": 1.0,
+   "date_accuracy_mean": 1.0,
+   "fallback_accepted": 0,
+   "fallback_extended": 0
+  },
+  "coverage_agrees": 3,
+  "reconciliation_agrees": 3,
+  "other_rejected": 0,
+  "classification": null,
+  "provider_calls": 3,
+  "total_ms": {
+   "median": 4203.010200057179,
+   "max": 5242.161399684846
+  },
+  "ocr_ms_median": null
+ },
+ "summary_by_variant": {
+  "native": {
+   "cases": 3,
+   "statements": 3,
+   "others": 0,
+   "requests_failed": 0,
+   "cases_passed": 3,
+   "complete_rate": 1.0,
+   "transactions": {
+    "expected": 14,
+    "matched": 14,
+    "extracted_ok": 14,
+    "spurious": 0,
+    "missed": 0,
+    "precision_mean": 1.0,
+    "recall_mean": 1.0,
+    "description_accuracy_mean": 1.0,
+    "date_accuracy_mean": 1.0,
+    "fallback_accepted": 0,
+    "fallback_extended": 0
+   },
+   "coverage_agrees": 3,
+   "reconciliation_agrees": 3,
+   "other_rejected": 0,
+   "classification": null,
+   "provider_calls": 3,
+   "total_ms": {
+    "median": 4203.010200057179,
+    "max": 5242.161399684846
+   },
+   "ocr_ms_median": null
+  }
+ },
+ "limitations": [
+  "Synthetic statements rendered by one script (one bank layout family, two column layouts, clean 200 DPI scans); real statements vary far more in layout, fonts, noise and skew.",
+  "Transactions are matched on (date, debit, credit, printed balance); a correct row with a wrongly read description still counts as matched and is reported through description accuracy.",
+  "The truth for a planted fault is the outcome the spec expects (an unparsed row, an ambiguous transaction, a running failure); agreement means the pipeline reported the fault, not that it recovered the value.",
+  "Coverage `complete` is agreement about the rows inside the detected tables; nothing here can prove that a statement lists every transaction of the account.",
+  "Classification accuracy is measured over classified transactions only, against categories assigned by the fixture author; uncertain and unclassified are counted apart.",
+  "One run on one machine; latencies include OCR and, with fallback or classification, the provider's network time."
+ ]
+}
