@@ -1,4 +1,5 @@
-"""Financial endpoints: POST /financial/salary-slip/extract, GET /financial/status.
+"""Financial endpoints: POST /financial/salary-slip/extract, GET /financial/status
+(POST /financial/bank-statement/extract lives in app/findoc/bank_api.py).
 
 Stateless: nothing is persisted. Flow per request:
 
@@ -23,12 +24,14 @@ from fastapi import APIRouter, File, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
 from app.api import generate_bounded
+from app import config
 from app.config import FINDOC_MAX_OUTPUT_TOKENS, FINDOC_MAX_PAGES, MAX_UPLOAD_BYTES
 from app.errors import OCRBusyError
 from app.findoc import salary_slip
 from app.findoc.layout import Line, reconstruct, render_lines
 from app.findoc.ocr import OCRConfig, PageWords, read_pages
 from app.findoc.schemas import (
+    BankStatementLimitsModel,
     CheckModel,
     DocumentReadModel,
     FieldModel,
@@ -171,4 +174,9 @@ async def financial_status(request: Request) -> FinancialStatusResponse:
                            active=stats["active"], waiting=stats["waiting"], max_waiting=gate.max_waiting),
         llm_configured=llm is not None, llm_provider=llm.identity.provider if llm else None, llm_model=llm.identity.model if llm else None,
         max_pages=FINDOC_MAX_PAGES, max_output_tokens=FINDOC_MAX_OUTPUT_TOKENS,
+        bank_statement=BankStatementLimitsModel(
+            max_pages=config.BANKSTMT_MAX_PAGES, max_ocr_pages=config.BANKSTMT_MAX_OCR_PAGES, read_batch_pages=config.BANKSTMT_READ_BATCH,
+            max_transactions=config.BANKSTMT_MAX_TRANSACTIONS, deadline_seconds=config.BANKSTMT_REQUEST_DEADLINE_SECONDS, deadline_soft=True,
+            max_fallback_pages=config.BANKSTMT_MAX_FALLBACK_PAGES, classify_batch=config.BANKSTMT_CLASSIFY_BATCH,
+            max_provider_calls=config.BANKSTMT_MAX_PROVIDER_CALLS, max_output_tokens=config.BANKSTMT_MAX_OUTPUT_TOKENS),
     )

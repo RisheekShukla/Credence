@@ -34,6 +34,8 @@ class Line:
     """1-based within the page."""
     text: str
     y: float
+    words: tuple[Word, ...] = ()
+    """The row's words left to right (boxes kept for column assignment); empty for synthetic lines."""
 
     @property
     def ref(self) -> str:
@@ -77,7 +79,7 @@ def reconstruct(page: int, words: Sequence[Word]) -> list[Line]:
             if i > 0:
                 parts.append(COLUMN_SEPARATOR if word.x0 - ordered[i - 1].x1 > gap_threshold else " ")
             parts.append(word.text)
-        lines.append(Line(page, number, "".join(parts).strip(), centre))
+        lines.append(Line(page, number, "".join(parts).strip(), centre, tuple(ordered)))
     return lines
 
 

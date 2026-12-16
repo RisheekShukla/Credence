@@ -212,6 +212,18 @@ class PageTooLargeError(IngestionError):
     code = "page_too_large"
 
 
+class TooManyOCRPagesError(IngestionError):
+    """More scanned pages than BANKSTMT_MAX_OCR_PAGES: refused before any rendering."""
+
+    status_code = 422
+    code = "too_many_ocr_pages"
+
+
+class TooManyTransactionsError(IngestionError):
+    status_code = 422
+    code = "too_many_transactions"
+
+
 class OCRUnavailableError(IngestionError):
     """A page needs OCR but no tessdata is configured (OCR_TESSDATA_PATH / TESSDATA_PREFIX)."""
 

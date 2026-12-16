@@ -125,6 +125,7 @@ def test_llm_unavailable_is_refused_before_any_reading(monkeypatch) -> None:
         r = post(c, (FIXTURES / "s01_native.pdf").read_bytes())
         assert r.status_code == 503 and r.json()["error"]["code"] == "llm_unavailable"
         status = c.get("/financial/status").json()
+        assert status.pop("bank_statement")["max_pages"] == 80  # Phase 15 block, additive (tests/test_findoc_bank_api.py checks it)
         assert status == {"ocr": {"available": False, "language": None, "dpi": None, "active": 0, "waiting": 0, "max_waiting": 4},
                           "llm_configured": False, "llm_provider": None, "llm_model": None, "max_pages": FINDOC_MAX_PAGES, "max_output_tokens": FINDOC_MAX_OUTPUT_TOKENS}
 

@@ -25,6 +25,7 @@ from app.db import Database, database_url
 from app.embedding import EmbeddingModel
 from app.errors import register_exception_handlers
 from app.findoc.api import router as financial_router
+from app.findoc.bank_api import router as bank_statement_router
 from app.findoc.ocr import OCRConfig, load_ocr_if_configured
 from app.inference import InferenceGate
 from app.keyword_index import KeywordIndex, elasticsearch_index, elasticsearch_url
@@ -121,6 +122,7 @@ def create_app(
     register_exception_handlers(app)
     app.include_router(router)
     app.include_router(financial_router)  # financial documents (Phase 14): stateless, separate from the RAG pipeline
+    app.include_router(bank_statement_router)  # bank statements (Phase 15)
     app.include_router(playground.router)  # local developer page; not part of the API contract
     app.mount("/playground/static", playground.static_files, name="playground-static")
 

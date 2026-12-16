@@ -109,6 +109,19 @@ class OCRStatusModel(BaseModel):
     max_waiting: int
 
 
+class BankStatementLimitsModel(BaseModel):
+    max_pages: int
+    max_ocr_pages: int
+    read_batch_pages: int
+    max_transactions: int
+    deadline_seconds: float
+    deadline_soft: bool = Field(description="Checked between stages and batches only; not a wall-clock guarantee.")
+    max_fallback_pages: int
+    classify_batch: int
+    max_provider_calls: int
+    max_output_tokens: int
+
+
 class FinancialStatusResponse(BaseModel):
     ocr: OCRStatusModel
     llm_configured: bool
@@ -116,3 +129,4 @@ class FinancialStatusResponse(BaseModel):
     llm_model: str | None
     max_pages: int
     max_output_tokens: int
+    bank_statement: BankStatementLimitsModel
