@@ -1,0 +1,216 @@
+{
+ "_comment": "Fictional bank, people and merchants. Inputs only: balances are computed by scripts/synthetic_bank_statements.py (expected). Faults are planted explicitly and named in `expect`.",
+ "statements": [
+  {
+   "id": "b01", "title": "split layout, month-name dates, header on every page, two pages, clean",
+   "bank": "Meridian Cooperative Bank", "account_holder": "Priya Raman", "account_number": "XXXXXX4821", "currency": "INR",
+   "period_printed": "01 Mar 2026 to 31 Mar 2026", "period": ["2026-03-01", "2026-03-31"],
+   "layout": "split", "date_format": "dmy_text", "rows_per_page": 12, "header_every_page": true,
+   "opening_balance": "100000.00",
+   "transactions": [
+    {"date": "2026-03-01", "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY FEB", "amount": "85000.00", "category": "salary"},
+    {"date": "2026-03-02", "description": "RENT/UPI/Suresh Nair", "amount": "-22000.00", "category": "rent"},
+    {"date": "2026-03-03", "description": "EMI/HOME LOAN/A-4471", "amount": "-18450.00", "category": "loan_emi"},
+    {"date": "2026-03-05", "description": "UPI/DR/4123388/Rajesh Kirana Store", "amount": "-1860.50", "category": "purchase"},
+    {"date": "2026-03-07", "description": "ATM WDL/MUM-ANDHERI-04/CASH", "amount": "-5000.00", "category": "cash_withdrawal"},
+    {"date": "2026-03-09", "description": "ELECTRICITY BILL/CITY POWER UTILITY", "amount": "-2140.00", "category": "utilities"},
+    {"date": "2026-03-12", "description": "IMPS/CR/Ananya Iyer/gift", "amount": "4000.00", "category": "transfer_in"},
+    {"date": "2026-03-14", "description": "CARD PMT/VISA XX4411", "amount": "-12300.75", "category": "card_payment"},
+    {"date": "2026-03-15", "description": "MUTUAL FUND SIP/NORTHSTAR AMC", "amount": "-5000.00", "category": "investment"},
+    {"date": "2026-03-18", "description": "UPI/DR/QuickBite Foods 8812", "amount": "-640.00", "category": "purchase"},
+    {"date": "2026-03-20", "description": "INSURANCE PREMIUM/SURAKSHA LIFE", "amount": "-2400.00", "category": "insurance"},
+    {"date": "2026-03-22", "description": "SMS ALERT CHARGES", "amount": "-23.60", "category": "bank_charge"},
+    {"date": "2026-03-25", "description": "UPI/CR/Refund/QuickBite Foods", "amount": "640.00", "category": "refund"},
+    {"date": "2026-03-28", "description": "IMPS/DR/Vikram Shah/loan repay", "amount": "-10000.00", "category": "transfer_out"},
+    {"date": "2026-03-31", "description": "INTEREST CREDIT/SAVINGS", "amount": "312.40", "category": "interest"}
+   ],
+   "expect": {"coverage": "complete", "running_failures": 0, "global": "pass", "date_format": "dmy_text", "unparsed_rows": 0, "ambiguous": 0}
+  },
+  {
+   "id": "b02", "title": "split layout, numeric day-first dates (days > 12 present), multi-line descriptions, one page",
+   "bank": "Meridian Cooperative Bank", "account_holder": "Arjun Mehta", "account_number": "XXXXXX7730", "currency": "INR",
+   "period_printed": "01/02/2026 to 28/02/2026", "period": ["2026-02-01", "2026-02-28"],
+   "layout": "split", "date_format": "dmy_numeric", "rows_per_page": 28, "header_every_page": true,
+   "opening_balance": "45210.35",
+   "transactions": [
+    {"date": "2026-02-01", "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY JAN", "amount": "62000.00", "category": "salary"},
+    {"date": "2026-02-03", "description": "RENT/UPI/Suresh Nair", "amount": "-15000.00", "category": "rent"},
+    {"date": "2026-02-14", "description": "UPI/DR/Bloom Florists", "amount": "-1250.00", "category": "purchase"},
+    {"date": "2026-02-17", "description": "IMPS/DR/Vikram Shah/loan repay", "amount": "-8000.00", "category": "transfer_out"},
+    {"date": "2026-02-21", "description": "CARD PMT/VISA XX4411", "amount": "-7420.10", "category": "card_payment"},
+    {"date": "2026-02-28", "description": "INTEREST CREDIT/SAVINGS", "amount": "188.20", "category": "interest"}
+   ],
+   "extra_lines": {"3": ["UPI REF 603912345678 / Valentine order"], "4": ["Remarks: Part repayment of personal loan", "to Vikram Shah"]},
+   "expect": {"coverage": "complete", "running_failures": 0, "global": "pass", "date_format": "dmy_numeric", "unparsed_rows": 0, "ambiguous": 0, "continuation_rows": 3}
+  },
+  {
+   "id": "b03", "title": "single signed-amount column, ISO dates, header on the first page only (inherited column maps), three pages",
+   "bank": "Meridian Cooperative Bank", "account_holder": "Neha Kulkarni", "account_number": "XXXXXX1194", "currency": "INR",
+   "period_printed": "2026-01-01 to 2026-01-31", "period": ["2026-01-01", "2026-01-31"],
+   "layout": "signed", "date_format": "ymd", "rows_per_page": 10, "header_every_page": false,
+   "opening_balance": "230500.00",
+   "transactions": [
+    {"date": "2026-01-01", "description": "NEFT CR/NORTHSTAR AMC/CONSULTING FEE", "amount": "120000.00", "category": "business_income"},
+    {"date": "2026-01-02", "description": "GST PAYMENT/CBIC", "amount": "-21600.00", "category": "tax"},
+    {"date": "2026-01-04", "description": "RENT/UPI/Office Space Pvt Ltd", "amount": "-35000.00", "category": "rent"},
+    {"date": "2026-01-06", "description": "UPI/DR/Rajesh Kirana Store", "amount": "-2210.00", "category": "purchase"},
+    {"date": "2026-01-08", "description": "MOBILE RECHARGE/AIRWAVE TELECOM", "amount": "-599.00", "category": "utilities"},
+    {"date": "2026-01-10", "description": "ATM WDL/MUM-BANDRA-02/CASH", "amount": "-10000.00", "category": "cash_withdrawal"},
+    {"date": "2026-01-12", "description": "IMPS/CR/Ananya Iyer", "amount": "15000.00", "category": "transfer_in"},
+    {"date": "2026-01-13", "description": "CARD PMT/VISA XX9020", "amount": "-18800.45", "category": "card_payment"},
+    {"date": "2026-01-15", "description": "MUTUAL FUND SIP/NORTHSTAR AMC", "amount": "-5000.00", "category": "investment"},
+    {"date": "2026-01-16", "description": "UPI/DR/QuickBite Foods 8812", "amount": "-890.00", "category": "purchase"},
+    {"date": "2026-01-18", "description": "INSURANCE PREMIUM/SURAKSHA LIFE", "amount": "-2400.00", "category": "insurance"},
+    {"date": "2026-01-20", "description": "CASH DEPOSIT/BRANCH ANDHERI", "amount": "25000.00", "category": "cash_deposit"},
+    {"date": "2026-01-22", "description": "EMI/CAR LOAN/C-2210", "amount": "-14200.00", "category": "loan_emi"},
+    {"date": "2026-01-24", "description": "UPI/DR/Bloom Florists", "amount": "-450.00", "category": "purchase"},
+    {"date": "2026-01-26", "description": "SMS ALERT CHARGES", "amount": "-23.60", "category": "bank_charge"},
+    {"date": "2026-01-27", "description": "UPI/CR/Refund/QuickBite Foods", "amount": "890.00", "category": "refund"},
+    {"date": "2026-01-28", "description": "ELECTRICITY BILL/CITY POWER UTILITY", "amount": "-3120.00", "category": "utilities"},
+    {"date": "2026-01-29", "description": "IMPS/DR/Vikram Shah", "amount": "-12000.00", "category": "transfer_out"},
+    {"date": "2026-01-30", "description": "NEFT CR/NORTHSTAR AMC/CONSULTING FEE", "amount": "60000.00", "category": "business_income"},
+    {"date": "2026-01-31", "description": "INTEREST CREDIT/SAVINGS", "amount": "905.10", "category": "interest"},
+    {"date": "2026-01-31", "description": "ANNUAL DEBIT CARD FEE", "amount": "-590.00", "category": "bank_charge"},
+    {"date": "2026-01-31", "description": "UPI/DR/Rajesh Kirana Store", "amount": "-1340.00", "category": "purchase"}
+   ],
+   "expect": {"coverage": "complete", "running_failures": 0, "global": "pass", "date_format": "ymd", "unparsed_rows": 0, "ambiguous": 0, "inherited_pages": [2, 3]}
+  },
+  {
+   "id": "b04", "title": "planted inconsistency: the printed balance of transaction 5 is 100.00 too high; closing balance correct",
+   "bank": "Meridian Cooperative Bank", "account_holder": "Priya Raman", "account_number": "XXXXXX4821", "currency": "INR",
+   "period_printed": "01 Apr 2026 to 30 Apr 2026", "period": ["2026-04-01", "2026-04-30"],
+   "layout": "split", "date_format": "dmy_text", "rows_per_page": 28, "header_every_page": true,
+   "opening_balance": "108228.55",
+   "transactions": [
+    {"date": "2026-04-01", "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY MAR", "amount": "85000.00", "category": "salary"},
+    {"date": "2026-04-02", "description": "RENT/UPI/Suresh Nair", "amount": "-22000.00", "category": "rent"},
+    {"date": "2026-04-03", "description": "EMI/HOME LOAN/A-4471", "amount": "-18450.00", "category": "loan_emi"},
+    {"date": "2026-04-06", "description": "UPI/DR/Rajesh Kirana Store", "amount": "-2210.00", "category": "purchase"},
+    {"date": "2026-04-09", "description": "ATM WDL/MUM-ANDHERI-04/CASH", "amount": "-6000.00", "category": "cash_withdrawal"},
+    {"date": "2026-04-15", "description": "MUTUAL FUND SIP/NORTHSTAR AMC", "amount": "-5000.00", "category": "investment"},
+    {"date": "2026-04-22", "description": "SMS ALERT CHARGES", "amount": "-23.60", "category": "bank_charge"},
+    {"date": "2026-04-30", "description": "INTEREST CREDIT/SAVINGS", "amount": "298.75", "category": "interest"}
+   ],
+   "print_balance": {"5": "144668.55"},
+   "expect": {"coverage": "complete", "running_failures": 2, "running_failed_indexes": [5, 6], "global": "pass", "date_format": "dmy_text", "unparsed_rows": 0, "ambiguous": 0}
+  },
+  {
+   "id": "b05", "title": "no opening balance printed: first running step and the global check are not_checked",
+   "bank": "Meridian Cooperative Bank", "account_holder": "Arjun Mehta", "account_number": "XXXXXX7730", "currency": "INR",
+   "period_printed": "01 Mar 2026 to 31 Mar 2026", "period": ["2026-03-01", "2026-03-31"],
+   "layout": "split", "date_format": "dmy_text", "rows_per_page": 28, "header_every_page": true, "omit_opening": true,
+   "opening_balance": "76398.45",
+   "transactions": [
+    {"date": "2026-03-01", "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY FEB", "amount": "62000.00", "category": "salary"},
+    {"date": "2026-03-03", "description": "RENT/UPI/Suresh Nair", "amount": "-15000.00", "category": "rent"},
+    {"date": "2026-03-10", "description": "UPI/DR/QuickBite Foods 8812", "amount": "-430.00", "category": "purchase"},
+    {"date": "2026-03-20", "description": "CARD PMT/VISA XX4411", "amount": "-9100.00", "category": "card_payment"},
+    {"date": "2026-03-31", "description": "INTEREST CREDIT/SAVINGS", "amount": "201.15", "category": "interest"}
+   ],
+   "expect": {"coverage": "complete", "running_failures": 0, "running_not_checked": 1, "global": "not_checked", "date_format": "dmy_text", "unparsed_rows": 0, "ambiguous": 0}
+  },
+  {
+   "id": "b06", "title": "corrupted amount cell: the debit of transaction 3 prints as 1O,250.00 (letter O); ambiguous, never guessed, fallback must reject it",
+   "bank": "Meridian Cooperative Bank", "account_holder": "Neha Kulkarni", "account_number": "XXXXXX1194", "currency": "INR",
+   "period_printed": "01 Feb 2026 to 28 Feb 2026", "period": ["2026-02-01", "2026-02-28"],
+   "layout": "split", "date_format": "dmy_text", "rows_per_page": 28, "header_every_page": true,
+   "opening_balance": "52000.00",
+   "transactions": [
+    {"date": "2026-02-01", "description": "NEFT CR/NORTHSTAR AMC/CONSULTING FEE", "amount": "90000.00", "category": "business_income"},
+    {"date": "2026-02-04", "description": "RENT/UPI/Office Space Pvt Ltd", "amount": "-35000.00", "category": "rent"},
+    {"date": "2026-02-08", "description": "ATM WDL/MUM-BANDRA-02/CASH", "amount": "-10250.00", "category": "cash_withdrawal"},
+    {"date": "2026-02-12", "description": "UPI/DR/Rajesh Kirana Store", "amount": "-1980.00", "category": "purchase"},
+    {"date": "2026-02-20", "description": "EMI/CAR LOAN/C-2210", "amount": "-14200.00", "category": "loan_emi"},
+    {"date": "2026-02-28", "description": "INTEREST CREDIT/SAVINGS", "amount": "240.00", "category": "interest"}
+   ],
+   "corrupt": {"3": {"field": "debit", "printed": "1O,250.00"}},
+   "expect": {"coverage": "partial", "running_failures": 0, "running_not_checked": 2, "global": "not_checked", "date_format": "dmy_text", "unparsed_rows": 0, "ambiguous": 1, "ambiguous_indexes": [3]}
+  },
+  {
+   "id": "b07", "title": "ambiguous numeric dates (every day <= 12): the format stays undetermined and every date is null; amounts and balances still reconcile",
+   "bank": "Meridian Cooperative Bank", "account_holder": "Priya Raman", "account_number": "XXXXXX4821", "currency": "INR",
+   "period_printed": "March 2026", "period": null,
+   "layout": "split", "date_format": "dmy_numeric", "rows_per_page": 28, "header_every_page": true,
+   "opening_balance": "100000.00",
+   "transactions": [
+    {"date": "2026-03-01", "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY FEB", "amount": "85000.00", "category": "salary"},
+    {"date": "2026-03-02", "description": "RENT/UPI/Suresh Nair", "amount": "-22000.00", "category": "rent"},
+    {"date": "2026-03-05", "description": "UPI/DR/Rajesh Kirana Store", "amount": "-1860.50", "category": "purchase"},
+    {"date": "2026-03-09", "description": "ELECTRICITY BILL/CITY POWER UTILITY", "amount": "-2140.00", "category": "utilities"},
+    {"date": "2026-03-12", "description": "IMPS/CR/Ananya Iyer/gift", "amount": "4000.00", "category": "transfer_in"}
+   ],
+   "expect": {"coverage": "complete", "running_failures": 0, "global": "pass", "date_format": "undetermined", "dates_null": true, "unparsed_rows": 0, "ambiguous": 0}
+  },
+  {
+   "id": "b08", "title": "two-digit years resolved only through the printed statement period",
+   "bank": "Meridian Cooperative Bank", "account_holder": "Arjun Mehta", "account_number": "XXXXXX7730", "currency": "INR",
+   "period_printed": "01 Dec 2025 to 31 Jan 2026", "period": ["2025-12-01", "2026-01-31"],
+   "layout": "split", "date_format": "dmy_two_digit_year", "rows_per_page": 28, "header_every_page": true,
+   "opening_balance": "33000.00",
+   "transactions": [
+    {"date": "2025-12-01", "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY NOV", "amount": "62000.00", "category": "salary"},
+    {"date": "2025-12-15", "description": "RENT/UPI/Suresh Nair", "amount": "-15000.00", "category": "rent"},
+    {"date": "2025-12-31", "description": "INTEREST CREDIT/SAVINGS", "amount": "150.00", "category": "interest"},
+    {"date": "2026-01-01", "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY DEC", "amount": "62000.00", "category": "salary"},
+    {"date": "2026-01-16", "description": "RENT/UPI/Suresh Nair", "amount": "-15000.00", "category": "rent"},
+    {"date": "2026-01-31", "description": "INTEREST CREDIT/SAVINGS", "amount": "160.00", "category": "interest"}
+   ],
+   "expect": {"coverage": "complete", "running_failures": 0, "global": "pass", "date_format": "dmy_numeric", "unparsed_rows": 0, "ambiguous": 0}
+  },
+  {
+   "id": "b09", "title": "scale: 60 pages, 1500 generated transactions, header on every page, native only",
+   "bank": "Meridian Cooperative Bank", "account_holder": "Devika Sharma", "account_number": "XXXXXX2207", "currency": "INR",
+   "period_printed": "01 Oct 2025 to 31 Mar 2026", "period": ["2025-10-01", "2026-03-31"],
+   "layout": "split", "date_format": "dmy_text", "rows_per_page": 25, "header_every_page": true,
+   "opening_balance": "500000.00",
+   "generate": {"transactions": 1500, "seed": 7, "start": "2025-10-01"},
+   "expect": {"coverage": "complete", "running_failures": 0, "global": "pass", "date_format": "dmy_text", "unparsed_rows": 0, "ambiguous": 0, "pages": 60}
+  },
+  {
+   "id": "b10", "title": "lost row: the date cell of transaction 4 is blank, so the row holds amounts but no date (suspected skipped row); never attached or guessed",
+   "bank": "Meridian Cooperative Bank", "account_holder": "Neha Kulkarni", "account_number": "XXXXXX1194", "currency": "INR",
+   "period_printed": "01 Mar 2026 to 31 Mar 2026", "period": ["2026-03-01", "2026-03-31"],
+   "layout": "split", "date_format": "dmy_text", "rows_per_page": 28, "header_every_page": true,
+   "opening_balance": "61000.00",
+   "transactions": [
+    {"date": "2026-03-01", "description": "NEFT CR/NORTHSTAR AMC/CONSULTING FEE", "amount": "90000.00", "category": "business_income"},
+    {"date": "2026-03-04", "description": "RENT/UPI/Office Space Pvt Ltd", "amount": "-35000.00", "category": "rent"},
+    {"date": "2026-03-08", "description": "ATM WDL/MUM-BANDRA-02/CASH", "amount": "-10000.00", "category": "cash_withdrawal"},
+    {"date": "2026-03-12", "description": "UPI/DR/Rajesh Kirana Store", "amount": "-1980.00", "category": "purchase"},
+    {"date": "2026-03-20", "description": "EMI/CAR LOAN/C-2210", "amount": "-14200.00", "category": "loan_emi"},
+    {"date": "2026-03-31", "description": "INTEREST CREDIT/SAVINGS", "amount": "240.00", "category": "interest"}
+   ],
+   "drop_date": [4],
+   "expect": {"coverage": "partial", "running_failures": 0, "running_not_checked": 1, "global": "not_checked", "date_format": "dmy_text", "unparsed_rows": 1, "suspected_skipped_rows": 1, "ambiguous": 0, "parsed_transactions": 5}
+  },
+  {
+   "id": "b11", "title": "continuation line that contains a number (looks like money): rejected as a continuation, left unparsed; the verified fallback may extend the owning transaction",
+   "bank": "Meridian Cooperative Bank", "account_holder": "Arjun Mehta", "account_number": "XXXXXX7730", "currency": "INR",
+   "period_printed": "01 Mar 2026 to 31 Mar 2026", "period": ["2026-03-01", "2026-03-31"],
+   "layout": "split", "date_format": "dmy_text", "rows_per_page": 28, "header_every_page": true,
+   "opening_balance": "40000.00",
+   "transactions": [
+    {"date": "2026-03-01", "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY FEB", "amount": "62000.00", "category": "salary"},
+    {"date": "2026-03-05", "description": "IMPS/DR/Vikram Shah/loan repay", "amount": "-8000.00", "category": "transfer_out"},
+    {"date": "2026-03-19", "description": "CARD PMT/VISA XX4411", "amount": "-7420.10", "category": "card_payment"},
+    {"date": "2026-03-31", "description": "INTEREST CREDIT/SAVINGS", "amount": "188.20", "category": "interest"}
+   ],
+   "extra_lines": {"2": ["Instalment 3 of 12 of the personal loan agreed at 4500 per month"]},
+   "expect": {"coverage": "partial", "running_failures": 0, "running_not_checked": 1, "global": "not_checked", "date_format": "dmy_text", "unparsed_rows": 1, "suspected_skipped_rows": 1, "ambiguous": 0, "parsed_transactions": 4, "fallback_can_complete": true}
+  }
+ ],
+ "other_documents": [
+  {
+   "id": "o01", "title": "an invoice, not a statement",
+   "lines": [
+    ["Northstar Analytics LLP", 14, true], ["TAX INVOICE", 12, true], ["Invoice No: NS-2026-0117", 10, false], ["Date: 12 Mar 2026", 10, false],
+    ["Bill to: Meridian Textiles Private Limited", 10, false], ["", 10, false],
+    ["Description                                   Qty    Rate        Amount", 10, true],
+    ["Data pipeline consulting (March)              40     2,500.00    1,00,000.00", 10, false],
+    ["GST 18%                                                           18,000.00", 10, false],
+    ["Total payable: INR 1,18,000.00", 11, true],
+    ["Pay by 26 Mar 2026 to account XXXXXX1194, Meridian Cooperative Bank.", 9, false]
+   ]
+  }
+ ]
+}

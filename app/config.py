@@ -369,5 +369,24 @@ FINDOC_MAX_PAGES: Final[int] = 5
 be interrupted once started) and the prompt size."""
 
 FINDOC_MAX_OUTPUT_TOKENS: Final[int] = 2048
+
+# --- Bank statements (Phase 15: POST /financial/bank-statement/extract) ------------------------
+
+BANKSTMT_MAX_PAGES: Final[int] = 80
+BANKSTMT_MAX_OCR_PAGES: Final[int] = 40
+"""Scanned pages per request (native pages do not count); refused with 422 before rendering."""
+BANKSTMT_READ_BATCH: Final[int] = 10
+"""Pages read per lock hold: a long scan releases the global PyMuPDF lock between batches."""
+BANKSTMT_MAX_TRANSACTIONS: Final[int] = 5000
+BANKSTMT_REQUEST_DEADLINE_SECONDS: Final[float] = 120.0
+"""SOFT processing deadline: checked before every stage and batch, never mid-OCR or
+mid-provider-call (neither can be interrupted). A request that runs out of time
+returns 200 with status "partial" and names the unfinished stages. Not a
+guaranteed wall-clock bound."""
+BANKSTMT_MAX_FALLBACK_PAGES: Final[int] = 5
+BANKSTMT_CLASSIFY_BATCH: Final[int] = 40
+BANKSTMT_MAX_PROVIDER_CALLS: Final[int] = 15
+"""Fallback and classification calls together, per request."""
+BANKSTMT_MAX_OUTPUT_TOKENS: Final[int] = 4096
 """Output allowance for the extraction call: line items with source references
 need more room than a grounded answer."""
