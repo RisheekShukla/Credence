@@ -419,4 +419,7 @@ AGENT_DESCRIPTION_MAX_CHARS: Final[int] = 80
 AGENT_TOOL_RESULT_MAX_CHARS: Final[int] = 8000
 """Safety net: a tool result whose JSON is longer is replaced by an error, never silently truncated."""
 AGENT_MAX_FINDINGS: Final[int] = 10
+# The same rejected submit_findings call this many times ends the run with stopped_reason "no_progress"
+# (the first repeat is answered with a warning). Turn and tool budgets are unchanged.
+AGENT_MAX_IDENTICAL_REJECTIONS: Final[int] = 3
 AGENT_QUESTION_MAX_CHARS: Final[int] = 500

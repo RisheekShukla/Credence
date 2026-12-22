@@ -43,14 +43,15 @@ Rules:
 5. Nothing here is verified: the documents were submitted by the caller and the applicant's identity is not checked. Never
    say verified, confirmed or proven.
 6. Finish by calling submit_findings once, alone. Each finding cites the evidence_id values (T1, T2 ...) of the tool results
-   that support it. A finding citing a salary_credit_match result states its outcome in salary_outcome; otherwise use
-   not_applicable.
+   that support it. kind "fact" restates values (salary_outcome not_applicable, no outcome words); kind "conclusion" states
+   the salary_credit_match outcome exactly in salary_outcome. In values, name the field of every amount and date you state
+   (e.g. {{"evidence": "T1", "field": "slip.net_salary"}}). If a submission is rejected, fix what the error names.
 7. Budget: at most {config.AGENT_MAX_TOOL_CALLS} data-tool calls and {config.AGENT_MAX_TURNS} turns. Each tool result shows
    what is left."""
 
 NUDGE = "Do not answer in text. Call submit_findings with structured findings that cite evidence ids."
 
-StopReason = Literal["completed", "turn_limit", "deadline", "provider_error"]
+StopReason = Literal["completed", "turn_limit", "deadline", "provider_error", "no_progress"]
 
 
 @dataclass
@@ -117,6 +118,7 @@ async def run(state, llm: ToolCallingClient, registry: Registry, ctx: DocumentCo
     usage = {"prompt_tokens": 0, "output_tokens": 0, "total_tokens": 0}
     salary_match: SalaryCreditMatchResponse | None = None
     submit_rejections: list[str] = []
+    rejected_seen: dict[str, int] = {}
     tool_calls = refused = 0
     validated: fnd.Validated | None = None
     stopped: StopReason = "turn_limit"
@@ -183,14 +185,23 @@ async def run(state, llm: ToolCallingClient, registry: Registry, ctx: DocumentCo
                     args = fnd.SubmitArgs.model_validate(submits[0].args or {})
                 except Exception as exc:  # pydantic ValidationError
                     errors = getattr(exc, "errors", lambda **_: [])(include_input=False)
-                    problem = "invalid submit_findings arguments: " + "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in errors[:5])
+                    problem = "invalid submit_findings arguments: " + fnd.describe_errors(errors)
             if problem is None:
                 validated = fnd.validate(args, refs)
                 trace.append(TraceStep(turn, "submit", {"status": "accepted", "findings_kept": len(validated.findings), "findings_dropped": len(validated.dropped)}))
                 stopped = "completed"
                 break
+            # The same rejected submission again is no progress: warn once, then end the run instead of spending its turns.
+            signature = json.dumps([[c.args for c in submits], len(step.calls)], sort_keys=True, default=str)
+            seen = rejected_seen[signature] = rejected_seen.get(signature, 0) + 1
             submit_rejections.append(problem)
-            trace.append(TraceStep(turn, "submit", {"status": "rejected", "problem": _clip(problem)}))
+            trace.append(TraceStep(turn, "submit", {"status": "rejected", "problem": _clip(problem), "identical_repeats": seen - 1}))
+            if seen >= config.AGENT_MAX_IDENTICAL_REJECTIONS:
+                trace.append(TraceStep(turn, "notice", {"message": f"the same rejected submission arrived {seen} times; run stopped"}))
+                stopped = "no_progress"
+                break
+            if seen > 1:
+                problem += " This submission is identical to one already rejected: change what the error names, or the run ends."
             for c in submits:
                 responses.append(ToolResponse(c.id, c.name, {"error": "submit_rejected", "detail": problem}))
 

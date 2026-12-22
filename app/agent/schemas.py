@@ -34,13 +34,16 @@ class FindingModel(BaseModel):
     claim: str = Field(description="Written by the model; checked, never rewritten.")
     topic: Literal["salary_credit", "cashflow", "transactions", "data_gap"]
     evidence: list[str] = Field(description="Evidence ids (see `evidence`) the claim cites; all exist.")
-    salary_outcome: str | None = Field(description="Copied by the server from the cited salary_credit_match result, never from the model.")
+    salary_outcome: str | None = Field(description="Conclusions: copied by the server from the cited salary_credit_match result, never from the model. Facts: null.")
+    kind: Literal["fact", "conclusion"]
+    values: list[dict[str, Any]] = Field(description="{evidence, field, value} for every amount and date in the claim; value resolved by the server.")
 
 
 class DroppedFindingModel(BaseModel):
     claim: str
     evidence: list[str]
-    reason: Literal["unknown_evidence", "salary_outcome_mismatch", "salary_outcome_without_evidence", "unsupported_value", "overstated_certainty", "decision_language"]
+    reason: Literal["unknown_evidence", "salary_outcome_mismatch", "salary_outcome_without_evidence", "outcome_in_fact", "unknown_field",
+                    "unsupported_value", "overstated_certainty", "decision_language"]
 
 
 class EvidenceModel(BaseModel):
@@ -82,7 +85,7 @@ class AgentProvenanceModel(BaseModel):
 
 class AgentAssessResponse(BaseModel):
     status: Literal["completed", "incomplete"]
-    stopped_reason: Literal["completed", "turn_limit", "deadline", "provider_error"]
+    stopped_reason: Literal["completed", "turn_limit", "deadline", "provider_error", "no_progress"]
     error_code: str | None = Field(description="The provider error code when stopped_reason is provider_error.")
     findings: list[FindingModel]
     dropped_findings: list[DroppedFindingModel]

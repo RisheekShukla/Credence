@@ -83,3 +83,17 @@ def test_unusable_turns_are_mapped(parts, finish, error) -> None:
     client, _ = client_with(turn(parts, finish))
     with pytest.raises(error):
         client.generate_with_tools("rules", [UserMessage("q")], TOOLS, max_output_tokens=100)
+
+
+def test_submit_findings_enums_reach_gemini_unchanged() -> None:
+    """Live failure 2 (topic "salary_credit_match"): the allowed values are in the declaration Gemini receives."""
+    from app.agent import findings as fnd
+
+    client, models = client_with(turn([types.Part(function_call=types.FunctionCall(id="c1", name="submit_findings", args={"findings": []}))]))
+    client.generate_with_tools("rules", [UserMessage("q")], [ToolDeclaration(fnd.SUBMIT_TOOL, fnd.SUBMIT_DESCRIPTION, fnd.SUBMIT_PARAMETERS)],
+                               max_output_tokens=2048)
+    fd = models.calls[0]["config"].tools[0].function_declarations[0]
+    item = fd.parameters_json_schema["properties"]["findings"]["items"]
+    assert item["properties"]["topic"]["enum"] == ["salary_credit", "cashflow", "transactions", "data_gap"]
+    assert item["properties"]["kind"]["enum"] == ["fact", "conclusion"]
+    assert "kind" in item["required"] and "values" not in item["required"]

@@ -6,6 +6,7 @@ turn depends on what the loop sent back, it is a callable that reads the tool
 results, the way a real model would."""
 
 import copy
+import typing
 
 import pytest
 from fastapi.testclient import TestClient
@@ -70,8 +71,10 @@ def submit(*findings, questions=()):
     return {"calls": [{"name": "submit_findings", "args": {"findings": list(findings), "open_questions": list(questions)}}]}
 
 
-def finding(claim, evidence, topic="salary_credit", outcome="not_applicable"):
-    return {"claim": claim, "topic": topic, "evidence": evidence, "salary_outcome": outcome}
+def finding(claim, evidence, topic="salary_credit", outcome="not_applicable", values=(), kind=None):
+    """kind defaults to conclusion when an outcome is stated, else fact; values = [(evidence id, field path)]."""
+    return {"kind": kind or ("fact" if outcome == "not_applicable" else "conclusion"), "claim": claim, "topic": topic, "evidence": evidence,
+            "salary_outcome": outcome, "values": [{"evidence": e, "field": f} for e, f in values]}
 
 
 # --- the happy path ---------------------------------------------------------------------------------
@@ -87,14 +90,17 @@ def test_complete_run_with_cited_findings_and_trace(agent, docs) -> None:
         assert match["outcome"] == "matched" and match["match"]["credit"] == "35930.00"
         assert match["budget"] == {"turns_left": 5, "tool_calls_left": 6}
         assert isinstance(messages[-2], ModelMessage) and [c.name for c in messages[-2].calls] == ["salary_credit_match", "bank_summary"]
-        return submit(finding("The February net salary of 35930.00 was credited on 2026-03-02 by the named employer.", ["T1"], outcome="matched"),
-                      finding("March 2026 shows credits of 36242.00 and debits of 19399.00.", ["T2"], topic="cashflow"),
+        return submit(finding("The February net salary of 35930.00 was credited on 2026-03-02 by the named employer.", ["T1"], outcome="matched",
+                              values=[("T1", "match.credit"), ("T1", "match.date")]),
+                      finding("March 2026 shows credits of 36242.00 and debits of 19399.00.", ["T2"], topic="cashflow",
+                              values=[("T2", "months.0.credits_total"), ("T2", "months.0.debits_total")]),
                       questions=["Confirm with the employer whether salary is always paid by NEFT."])
 
     llm.tool_steps.append(second)
     r = assess(client, body(docs, "s10", "v01"))
     assert (r["status"], r["stopped_reason"], r["error_code"]) == ("completed", "completed", None)
-    assert [(f["id"], f["evidence"], f["salary_outcome"]) for f in r["findings"]] == [("F1", ["T1"], "matched"), ("F2", ["T2"], None)]
+    assert [(f["id"], f["kind"], f["evidence"], f["salary_outcome"]) for f in r["findings"]] == [("F1", "conclusion", ["T1"], "matched"), ("F2", "fact", ["T2"], None)]
+    assert r["findings"][0]["values"] == [{"evidence": "T1", "field": "match.credit", "value": "35930.00"}, {"evidence": "T1", "field": "match.date", "value": "2026-03-02"}]
     assert r["dropped_findings"] == [] and r["verification"]["open_questions_dropped"] == 0
     assert r["open_questions"] == ["Confirm with the employer whether salary is always paid by NEFT."], "asking the reviewer to confirm is allowed"
     assert r["salary_credit_match"]["outcome"] == "matched" and r["salary_credit_match"]["match"]["transaction"] == 5
@@ -139,7 +145,7 @@ def test_provisional_match_cannot_be_upgraded(agent, docs) -> None:
                        submit(finding("The salary was credited.", ["T1"], outcome="matched"),
                               finding("The salary credit is verified.", ["T1"], outcome="provisional_match"),
                               finding("A credit of 85000.00 equals the gross salary, not the net; late March is not covered by the statement.",
-                                      ["T1"], outcome="provisional_match"),
+                                      ["T1"], outcome="provisional_match", values=[("T1", "match.credit")]),
                               questions=["Is the applicant eligible?", "Ask for a statement covering 26-31 March to confirm no other salary credit."])]
     r = assess(client, body(docs, "s01", "b04"))
     assert r["salary_credit_match"]["outcome"] == "provisional_match"
@@ -153,7 +159,8 @@ def test_ambiguous_match_cannot_be_reported_as_a_match(agent, docs) -> None:
     client, llm = agent
     llm.tool_steps += [{"calls": [{"name": "salary_credit_match"}]},
                        submit(finding("The March salary was matched to the 31 March credit.", ["T1"], outcome="matched"),
-                              finding("Two equal salary credits of 84800.00 fall in the window (31 March and 6 April).", ["T1"], outcome="ambiguous"))]
+                              finding("Two equal salary credits of 84800.00 fall in the window (31 March and 6 April).", ["T1"], outcome="ambiguous",
+                                      values=[("T1", "candidates.0.credit")]))]
     r = assess(client, body(docs, "s05", "v02"))
     assert r["salary_credit_match"]["outcome"] == "ambiguous" and r["salary_credit_match"]["match"] is None
     assert [d["reason"] for d in r["dropped_findings"]] == ["salary_outcome_mismatch"]
@@ -196,7 +203,15 @@ def test_declared_schemas_and_enforced_models_agree_and_take_no_money() -> None:
         assert tool.args_model.model_config.get("extra") == "forbid"
     assert set(fnd.SUBMIT_PARAMETERS["properties"]) == set(fnd.SubmitArgs.model_fields)
     item = fnd.SUBMIT_PARAMETERS["properties"]["findings"]["items"]
-    assert set(item["properties"]) == set(fnd.FindingIn.model_fields) and set(item["required"]) == set(fnd.FindingIn.model_fields)
+    required = {k for k, f in fnd.FindingIn.model_fields.items() if f.is_required()}
+    assert set(item["properties"]) == set(fnd.FindingIn.model_fields) and set(item["required"]) == required
+    value_item = item["properties"]["values"]["items"]
+    assert set(value_item["properties"]) == set(fnd.ValueRef.model_fields) == set(value_item["required"])
+    # Every enum the model sees is exactly the set Pydantic enforces (live failure 2: an invalid topic).
+    for name, allowed in fnd.ENUM_FIELDS.items():
+        assert item["properties"][name]["enum"] == list(allowed), name
+        assert set(typing.get_args(fnd.FindingIn.model_fields[name].annotation)) == set(allowed), name
+    assert all(t in item["properties"]["topic"]["description"] for t in fnd.TOPICS), "allowed topics also named in the description"
 
 
 def test_invalid_calls_become_errors_the_model_can_read(agent, docs) -> None:
@@ -358,20 +373,243 @@ def test_request_rules(docs) -> None:
     assert llm.tool_calls_log == []
 
 
-def test_amounts_and_dates_in_a_claim_must_appear_in_the_cited_results(agent, docs) -> None:
+def test_amounts_and_dates_must_be_the_values_of_named_fields(agent, docs) -> None:
     client, llm = agent
     llm.tool_steps += [{"calls": [{"name": "salary_credit_match"}, {"name": "bank_summary", "args": {"month": "2026-03"}}]},
-                       submit(finding("The net salary of 36,000.00 was credited.", ["T1"], outcome="matched"),          # invented amount
-                              finding("The salary arrived on 2026-03-05.", ["T1"], outcome="matched"),                  # invented date
-                              finding("March credits total 36242.00.", ["T1"], topic="cashflow", outcome="matched"),   # true, but not in T1
-                              finding("March credits total 36,242.00.", ["T2"], topic="cashflow"),                     # separators ignored
-                              finding("The net salary of 35930.00 arrived on 2026-03-02.", ["T1"], outcome="matched"))]
+                       submit(finding("The net salary of 36,000.00 was credited.", ["T1"], outcome="matched", values=[("T1", "slip.net_salary")]),  # wrong value
+                              finding("The salary arrived on 2026-03-05.", ["T1"], outcome="matched", values=[("T1", "match.date")]),           # wrong date
+                              finding("March credits total 36242.00.", ["T2"], topic="cashflow"),                                             # no field named
+                              finding("March credits total 36242.00.", ["T2"], topic="cashflow", values=[("T2", "months.0.bonus")]),          # no such field
+                              finding("March credits total 36242.00.", ["T2"], topic="cashflow",
+                                      values=[("T2", "months.0.credits_total"), ("T2", "months.0.debits_total")]),                            # extra field: fine
+                              finding("March credits total 36242.00.", ["T1"], topic="cashflow", values=[("T2", "months.0.credits_total")]),  # T2 not cited
+                              finding("March credits total 36,242.00.", ["T2"], topic="cashflow", values=[("T2", "months.0.credits_total")]),  # kept
+                              finding("The net salary of 35930.00 arrived on 2026-03-02.", ["T1"], outcome="matched",
+                                      values=[("T1", "slip.net_salary"), ("T1", "match.date")]))]                                              # kept
     r = assess(client, body(docs, "s10", "v01"))
-    assert [d["reason"] for d in r["dropped_findings"]] == ["unsupported_value"] * 3
-    assert [f["claim"] for f in r["findings"]] == ["March credits total 36,242.00.", "The net salary of 35930.00 arrived on 2026-03-02."]
+    assert [d["reason"] for d in r["dropped_findings"]] == ["unsupported_value", "unsupported_value", "unsupported_value", "unknown_field",
+                                                            "unknown_evidence"]
+    assert [f["claim"] for f in r["findings"]] == ["March credits total 36242.00.", "March credits total 36,242.00.",
+                                                   "The net salary of 35930.00 arrived on 2026-03-02."]
 
 
-def test_unsupported_values_helper() -> None:
-    result = {"credit": "85000.00", "date": "2026-04-01", "nested": [{"x": "72500.00"}]}
-    assert fnd.unsupported_values("85,000.00 on 2026-04-01, net 72500.00, 2 credits", [result]) == []
-    assert fnd.unsupported_values("1,23,456.00 and 2026-04-02", [result]) == ["1,23,456.00", "2026-04-02"]
+def test_value_helpers() -> None:
+    result = {"slip": {"net_salary": "72500.00", "gross_salary": "85000.00"}, "months": [{"credits_total": "85298.75"}], "match": {"date": "2026-04-01"}}
+    assert fnd.resolve_field(result, "months.0.credits_total") == "85298.75"
+    assert fnd.resolve_field(result, "months.1.credits_total") is fnd._MISSING and fnd.resolve_field(result, "slip") is fnd._MISSING
+    ok = fnd.value_problem("Gross 85,000.00, net 72500.00 on 2026-04-01", [("T", "slip.gross_salary"), ("T", "slip.net_salary"), ("T", "match.date")], {"T": result})
+    assert ok == (None, ["85000.00", "72500.00", "2026-04-01"])
+    # Before: 85000.00 occurs in the result (as the gross salary), so a claim calling it the net salary passed. Now the named field decides.
+    assert fnd.value_problem("The net salary is 85000.00", [("T", "slip.net_salary")], {"T": result})[0] == "unsupported_value"
+
+
+# --- regressions from the first live evaluation (2026-12-23, case A: s01 + b04) ----------------------------
+
+
+CASE_A_FACTS = [
+    finding("The salary slip shows a gross salary of 85000.00 INR and a net salary of 72500.00 INR for pay period 2026-03.", ["T1"],
+            values=[("T1", "slip.gross_salary"), ("T1", "slip.net_salary")]),
+    finding("A credit of 85000.00 INR dated 2026-04-01 with description NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY MAR appears on the bank statement.",
+            ["T1", "T3"], topic="transactions", values=[("T3", "transactions.0.credit"), ("T3", "transactions.0.date")]),
+]
+
+
+def test_live_case_a_facts_citing_the_match_result_are_kept(agent, docs) -> None:
+    """Live failure 1: two true facts citing T1 with salary_outcome not_applicable were dropped as salary_outcome_mismatch."""
+    client, llm = agent
+    llm.tool_steps += [{"calls": [{"name": "salary_credit_match"}, {"name": "bank_summary"}, {"name": "bank_transactions", "args": {"limit": 10}}]},
+                       submit(finding("The salary_credit_match outcome is provisional_match because the window coverage is incomplete and the amount "
+                                      "equals gross rather than net.", ["T1"], outcome="provisional_match"), *CASE_A_FACTS)]
+    r = assess(client, body(docs, "s01", "b04"))
+    assert r["dropped_findings"] == []
+    assert [(f["kind"], f["salary_outcome"]) for f in r["findings"]] == [("conclusion", "provisional_match"), ("fact", None), ("fact", None)]
+    assert r["salary_credit_match"]["outcome"] == "provisional_match", "deterministic outcome unchanged"
+
+
+def test_facts_cannot_carry_or_imply_an_outcome(agent, docs) -> None:
+    """The fact/conclusion split must not reopen the upgrade path the old rule closed."""
+    client, llm = agent
+    llm.tool_steps += [{"calls": [{"name": "salary_credit_match"}]},
+                       submit(finding("The salary was credited.", ["T1"]),
+                              finding("The March salary matched the April credit.", ["T1"]),
+                              finding("The credit is a match.", ["T1"], outcome="matched", kind="fact"),
+                              finding("The credit is a match.", ["T1"], outcome="matched"),
+                              finding("Net salary on the slip is 72500.00.", ["T1"], values=[("T1", "slip.net_salary")]))]
+    r = assess(client, body(docs, "s01", "b04"))
+    assert [d["reason"] for d in r["dropped_findings"]] == ["outcome_in_fact", "outcome_in_fact", "outcome_in_fact", "salary_outcome_mismatch"]
+    assert [f["claim"] for f in r["findings"]] == ["Net salary on the slip is 72500.00."]
+
+
+BAD_TOPIC = {"calls": [{"name": "submit_findings", "args": {"findings": [{**CASE_A_FACTS[0], "topic": "salary_credit_match"}]}}]}
+
+
+def test_live_case_a_invalid_topic_names_the_allowed_values_and_repeats_end_the_run(agent, docs) -> None:
+    """Live failure 2: topic "salary_credit_match" was rejected and the identical submission was sent again."""
+    client, llm = agent
+    seen = []
+    def bad(system, messages, tools):  # records the rejection detail the model received on the previous turn
+        seen.append(results_of(messages)[0]["detail"])
+        return copy.deepcopy(BAD_TOPIC)
+    llm.tool_steps += [{"calls": [{"name": "salary_credit_match"}]}, copy.deepcopy(BAD_TOPIC), bad, bad]
+    r = assess(client, body(docs, "s01", "b04"))
+    assert (r["status"], r["stopped_reason"], r["findings"]) == ("incomplete", "no_progress", [])
+    assert r["limits"]["turns_used"] == 4 and r["limits"]["max_turns"] == 6, "stopped two turns early; budgets unchanged"
+    first = r["verification"]["submit_rejections"][0]
+    assert "findings.0.topic: invalid value; allowed values: salary_credit | cashflow | transactions | data_gap" in first
+    assert "salary_credit_match" not in first, "the rejected input is not echoed"
+    assert "identical" not in seen[0] and "identical to one already rejected" in seen[1], "the first repeat is warned"
+    assert [t["detail"].get("identical_repeats") for t in r["trace"] if t["kind"] == "submit"] == [0, 1, 2]
+    assert r["salary_credit_match"]["outcome"] == "provisional_match" and r["evidence"][0]["id"] == "T1", "evidence survives the stop"
+
+
+def test_a_corrected_submission_after_a_repeat_still_completes(agent, docs) -> None:
+    """What the live run actually did: rejected, repeated, then fixed on the next turn."""
+    client, llm = agent
+    llm.tool_steps += [{"calls": [{"name": "salary_credit_match"}]}, copy.deepcopy(BAD_TOPIC), copy.deepcopy(BAD_TOPIC), submit(CASE_A_FACTS[0])]
+    r = assess(client, body(docs, "s01", "b04"))
+    assert (r["status"], r["stopped_reason"], len(r["findings"])) == ("completed", "completed", 1)
+
+
+# --- regressions from the live rerun of case A (2026-12-23, updated agent, 3 Gemini calls) --------------------
+# The model's exact submit_findings arguments, copied from the saved response. All four findings are true; the
+# conclusion was dropped live as field_not_in_claim because it describes the amounts in words.
+
+LIVE_RERUN_SUBMISSION = {
+    "open_questions": [
+        "Can the bank statement provide transactions prior to 2026-04-01 to cover the full window starting on 2026-03-26?"
+    ],
+    "findings": [
+        {
+            "evidence": [
+                "T1"
+            ],
+            "claim": "The salary_credit_match outcome is provisional_match because the credit amount equals the gross salary rather than the net salary and window coverage is incomplete.",
+            "kind": "conclusion",
+            "values": [
+                {
+                    "field": "match.credit",
+                    "evidence": "T1"
+                },
+                {
+                    "evidence": "T1",
+                    "field": "slip.gross_salary"
+                },
+                {
+                    "evidence": "T1",
+                    "field": "slip.net_salary"
+                }
+            ],
+            "salary_outcome": "provisional_match",
+            "topic": "salary_credit"
+        },
+        {
+            "topic": "salary_credit",
+            "salary_outcome": "not_applicable",
+            "values": [
+                {
+                    "evidence": "T1",
+                    "field": "slip.gross_salary"
+                },
+                {
+                    "evidence": "T1",
+                    "field": "slip.net_salary"
+                },
+                {
+                    "evidence": "T1",
+                    "field": "slip.pay_period"
+                }
+            ],
+            "evidence": [
+                "T1"
+            ],
+            "claim": "The salary slip gross salary is 85000.00 INR and net salary is 72500.00 INR for pay period 2026-03.",
+            "kind": "fact"
+        },
+        {
+            "evidence": [
+                "T1"
+            ],
+            "values": [
+                {
+                    "field": "match.credit",
+                    "evidence": "T1"
+                },
+                {
+                    "evidence": "T1",
+                    "field": "match.date"
+                },
+                {
+                    "evidence": "T1",
+                    "field": "match.description"
+                }
+            ],
+            "kind": "fact",
+            "salary_outcome": "not_applicable",
+            "topic": "transactions",
+            "claim": "A credit of 85000.00 INR occurred on 2026-04-01 with description NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY MAR."
+        },
+        {
+            "salary_outcome": "not_applicable",
+            "topic": "data_gap",
+            "kind": "fact",
+            "values": [
+                {
+                    "evidence": "T2",
+                    "field": "statement.period.start"
+                },
+                {
+                    "field": "statement.period.end",
+                    "evidence": "T2"
+                },
+                {
+                    "field": "statement.extraction_status",
+                    "evidence": "T2"
+                }
+            ],
+            "claim": "The bank statement coverage is complete for 2026-04-01 to 2026-04-30 with extraction status extracted_with_issues.",
+            "evidence": [
+                "T2"
+            ]
+        }
+    ]
+}
+
+
+def test_live_rerun_conclusion_describing_amounts_in_words_is_kept() -> None:
+    conclusion = LIVE_RERUN_SUBMISSION["findings"][0]
+    assert conclusion["kind"] == "conclusion" and "85000.00" not in conclusion["claim"]
+    result = {"slip": {"net_salary": "72500.00", "gross_salary": "85000.00"}, "match": {"credit": "85000.00"}}
+    refs = [(v["evidence"], v["field"]) for v in conclusion["values"]]
+    assert fnd.value_problem(conclusion["claim"], refs, {"T1": result}) == (None, ["85000.00", "85000.00", "72500.00"])
+    # Forward validation is unchanged: a number in the claim must still be the value of a named field.
+    assert fnd.value_problem(conclusion["claim"] + " The credit was 86000.00.", refs, {"T1": result})[0] == "unsupported_value"
+
+
+def test_live_rerun_submission_replayed_offline_keeps_all_four_findings(agent, docs) -> None:
+    client, llm = agent
+    llm.tool_steps += [{"calls": [{"name": "salary_credit_match", "args": {}}]}, {"calls": [{"name": "bank_summary", "args": {}}]},
+                       {"calls": [{"name": "submit_findings", "args": copy.deepcopy(LIVE_RERUN_SUBMISSION)}]}]
+    r = assess(client, body(docs, "s01", "b04"))
+    assert r["dropped_findings"] == [] and r["verification"]["submit_rejections"] == []
+    assert [(f["kind"], f["salary_outcome"]) for f in r["findings"]] == [("conclusion", "provisional_match"), ("fact", None), ("fact", None), ("fact", None)]
+    assert r["salary_credit_match"]["outcome"] == "provisional_match"
+    assert r["findings"][0]["values"] == [{"evidence": "T1", "field": "match.credit", "value": "85000.00"},
+                                          {"evidence": "T1", "field": "slip.gross_salary", "value": "85000.00"},
+                                          {"evidence": "T1", "field": "slip.net_salary", "value": "72500.00"}]
+
+
+def test_statement_coverage_and_window_coverage_are_named_apart(agent, docs) -> None:
+    """Live rerun: "the bank statement coverage is complete" sat next to an incomplete matching window."""
+    client, llm = agent
+    def check(system, messages, tools):
+        match, summary = results_of(messages)
+        assert match["window_coverage"]["status"] == "incomplete" and "matching window" in match["window_coverage"]["meaning"]
+        statement = summary["statement"]
+        assert statement["extraction_coverage"] == "complete" and "coverage" not in statement
+        assert "says nothing about the salary-matching window" in statement["extraction_coverage_meaning"]
+        assert "window_coverage" in statement["extraction_coverage_meaning"] and "extraction_coverage" in match["window_coverage"]["meaning"]
+        return submit()
+    llm.tool_steps += [{"calls": [{"name": "salary_credit_match"}, {"name": "bank_summary"}]}, check]
+    assess(client, body(docs, "s01", "b04"))
+    descriptions = {t.name: t.description for t in TOOLS}
+    assert "not the salary-matching window" in descriptions["bank_summary"] and "window_coverage" in descriptions["salary_credit_match"]

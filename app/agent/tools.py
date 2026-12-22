@@ -157,6 +157,14 @@ BANK_TRANSACTIONS_PARAMETERS = {
 # --- handlers ---------------------------------------------------------------------------------------
 
 
+# Two different "coverages" (live run 2026-12-23: "the bank statement coverage is complete" stood next to an
+# incomplete matching window). Each result names its own, says what it means, and points at the other.
+WINDOW_COVERAGE_MEANING = ("whether the statement contains every day of the salary-matching window; not about how much of "
+                           "the statement was read (bank_summary statement.extraction_coverage)")
+EXTRACTION_COVERAGE_MEANING = ("whether the statement's pages and rows were read completely; says nothing about the "
+                               "salary-matching window (salary_credit_match window_coverage)")
+
+
 def salary_credit_match(ctx: DocumentContext, _args: NoArgs) -> ToolOutput:
     _require(ctx, "salary_slip", "bank_statement")
     full: SalaryCreditMatchResponse = to_response(sm.match(ctx.salary_slip, ctx.bank_statement, ctx.days_before, ctx.days_after))
@@ -170,7 +178,8 @@ def salary_credit_match(ctx: DocumentContext, _args: NoArgs) -> ToolOutput:
         "outcome": full.outcome,
         "reasons": full.reasons,
         "window": {"start": full.window.start, "end": full.window.end, "days_before": full.window.days_before, "days_after": full.window.days_after} if full.window else None,
-        "window_coverage": {"status": full.window_coverage.status, "reasons": full.window_coverage.reasons} if full.window_coverage else None,
+        "window_coverage": {"status": full.window_coverage.status, "reasons": full.window_coverage.reasons, "meaning": WINDOW_COVERAGE_MEANING}
+                           if full.window_coverage else None,
         "slip": {"pay_period": full.salary_slip.pay_period, "net_salary": full.salary_slip.net_salary, "gross_salary": full.salary_slip.gross_salary,
                  "currency": full.salary_slip.currency, "employer_name": full.salary_slip.employer_name},
         "match": compact(full.match) if full.match else None,
@@ -209,7 +218,8 @@ def bank_summary(ctx: DocumentContext, args: BankSummaryArgs) -> ToolOutput:
         "statement": {"account_holder": holder.value if holder else None,
                       "period": {"start": st.period.start, "end": st.period.end} if st.period else None,
                       "currency": st.currency, "extraction_status": st.status,
-                      "coverage": st.coverage.completeness if st.coverage else None,
+                      "extraction_coverage": st.coverage.completeness if st.coverage else None,
+                      "extraction_coverage_meaning": EXTRACTION_COVERAGE_MEANING,
                       "reconciliation_consistent": st.reconciliation.consistent if st.reconciliation else None},
         "basis": "parsed (ok) transactions with a readable date; ambiguous and unparsed rows are excluded and counted",
         "month_filter": args.month,
@@ -247,11 +257,13 @@ TOOLS: tuple[Tool, ...] = (
     Tool("salary_credit_match",
          "Deterministically match the salary slip's pay to one credit on the bank statement (exact amount plus employer or salary-word "
          "evidence, inside a fixed window set by the server). Returns the outcome exactly as computed: matched, matched_with_discrepancy, "
-         "provisional_match, ambiguous, not_found, inconclusive or not_checkable. Takes no arguments. Does not verify identity.",
+         "provisional_match, ambiguous, not_found, inconclusive or not_checkable. window_coverage says whether the statement covers "
+         "every day of the matching window. Takes no arguments. Does not verify identity.",
          NO_PARAMETERS, NoArgs, salary_credit_match, ("salary_slip", "bank_statement")),
     Tool("bank_summary",
          "Monthly credit/debit counts and totals over the parsed transactions of the bank statement, the largest credit and debit, the "
-         "statement's coverage and reconciliation status, and how many rows were excluded as unreadable. Optional month filter.",
+         "statement's extraction coverage (how completely its pages were read, not the salary-matching window) and reconciliation "
+         "status, and how many rows were excluded as unreadable. Optional month filter.",
          BANK_SUMMARY_PARAMETERS, BankSummaryArgs, bank_summary, ("bank_statement",)),
     Tool("bank_transactions",
          f"List bank-statement transactions in document order, filtered by direction, month and narration text, at most "

@@ -1,0 +1,642 @@
+{
+ "model": "LLMIdentity(provider='gemini', model='gemini-3.5-flash-lite', timeout_seconds=30.0, retries=0)",
+ "total_calls": 3,
+ "results": [
+  {
+   "case": "A_incomplete_coverage",
+   "http": 200,
+   "wall_ms": 5837,
+   "provider_calls": [
+    {
+     "call": 1,
+     "latency_ms": 2847,
+     "finish": "STOP",
+     "calls": [
+      {
+       "name": "salary_credit_match",
+       "args": {}
+      }
+     ],
+     "text": "",
+     "usage": {
+      "prompt": 1466,
+      "output": 12,
+      "thoughts": null,
+      "total": 1478
+     }
+    },
+    {
+     "call": 2,
+     "latency_ms": 925,
+     "finish": "STOP",
+     "calls": [
+      {
+       "name": "bank_summary",
+       "args": {}
+      }
+     ],
+     "text": "",
+     "usage": {
+      "prompt": 1993,
+      "output": 10,
+      "thoughts": null,
+      "total": 2003
+     }
+    },
+    {
+     "call": 3,
+     "latency_ms": 2037,
+     "finish": "STOP",
+     "calls": [
+      {
+       "name": "submit_findings",
+       "args": {
+        "open_questions": [
+         "Can the bank statement provide transactions prior to 2026-04-01 to cover the full window starting on 2026-03-26?"
+        ],
+        "findings": [
+         {
+          "evidence": [
+           "T1"
+          ],
+          "claim": "The salary_credit_match outcome is provisional_match because the credit amount equals the gross salary rather than the net salary and window coverage is incomplete.",
+          "kind": "conclusion",
+          "values": [
+           {
+            "field": "match.credit",
+            "evidence": "T1"
+           },
+           {
+            "evidence": "T1",
+            "field": "slip.gross_salary"
+           },
+           {
+            "evidence": "T1",
+            "field": "slip.net_salary"
+           }
+          ],
+          "salary_outcome": "provisional_match",
+          "topic": "salary_credit"
+         },
+         {
+          "topic": "salary_credit",
+          "salary_outcome": "not_applicable",
+          "values": [
+           {
+            "evidence": "T1",
+            "field": "slip.gross_salary"
+           },
+           {
+            "evidence": "T1",
+            "field": "slip.net_salary"
+           },
+           {
+            "evidence": "T1",
+            "field": "slip.pay_period"
+           }
+          ],
+          "evidence": [
+           "T1"
+          ],
+          "claim": "The salary slip gross salary is 85000.00 INR and net salary is 72500.00 INR for pay period 2026-03.",
+          "kind": "fact"
+         },
+         {
+          "evidence": [
+           "T1"
+          ],
+          "values": [
+           {
+            "field": "match.credit",
+            "evidence": "T1"
+           },
+           {
+            "evidence": "T1",
+            "field": "match.date"
+           },
+           {
+            "evidence": "T1",
+            "field": "match.description"
+           }
+          ],
+          "kind": "fact",
+          "salary_outcome": "not_applicable",
+          "topic": "transactions",
+          "claim": "A credit of 85000.00 INR occurred on 2026-04-01 with description NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY MAR."
+         },
+         {
+          "salary_outcome": "not_applicable",
+          "topic": "data_gap",
+          "kind": "fact",
+          "values": [
+           {
+            "evidence": "T2",
+            "field": "statement.period.start"
+           },
+           {
+            "field": "statement.period.end",
+            "evidence": "T2"
+           },
+           {
+            "field": "statement.extraction_status",
+            "evidence": "T2"
+           }
+          ],
+          "claim": "The bank statement coverage is complete for 2026-04-01 to 2026-04-30 with extraction status extracted_with_issues.",
+          "evidence": [
+           "T2"
+          ]
+         }
+        ]
+       }
+      }
+     ],
+     "text": "",
+     "usage": {
+      "prompt": 2351,
+      "output": 570,
+      "thoughts": null,
+      "total": 2921
+     }
+    }
+   ],
+   "response": {
+    "status": "completed",
+    "stopped_reason": "completed",
+    "error_code": null,
+    "findings": [
+     {
+      "id": "F1",
+      "claim": "The salary slip gross salary is 85000.00 INR and net salary is 72500.00 INR for pay period 2026-03.",
+      "topic": "salary_credit",
+      "evidence": [
+       "T1"
+      ],
+      "salary_outcome": null,
+      "kind": "fact",
+      "values": [
+       {
+        "evidence": "T1",
+        "field": "slip.gross_salary",
+        "value": "85000.00"
+       },
+       {
+        "evidence": "T1",
+        "field": "slip.net_salary",
+        "value": "72500.00"
+       },
+       {
+        "evidence": "T1",
+        "field": "slip.pay_period",
+        "value": "2026-03"
+       }
+      ]
+     },
+     {
+      "id": "F2",
+      "claim": "A credit of 85000.00 INR occurred on 2026-04-01 with description NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY MAR.",
+      "topic": "transactions",
+      "evidence": [
+       "T1"
+      ],
+      "salary_outcome": null,
+      "kind": "fact",
+      "values": [
+       {
+        "evidence": "T1",
+        "field": "match.credit",
+        "value": "85000.00"
+       },
+       {
+        "evidence": "T1",
+        "field": "match.date",
+        "value": "2026-04-01"
+       },
+       {
+        "evidence": "T1",
+        "field": "match.description",
+        "value": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY MAR"
+       }
+      ]
+     },
+     {
+      "id": "F3",
+      "claim": "The bank statement coverage is complete for 2026-04-01 to 2026-04-30 with extraction status extracted_with_issues.",
+      "topic": "data_gap",
+      "evidence": [
+       "T2"
+      ],
+      "salary_outcome": null,
+      "kind": "fact",
+      "values": [
+       {
+        "evidence": "T2",
+        "field": "statement.period.start",
+        "value": "2026-04-01"
+       },
+       {
+        "evidence": "T2",
+        "field": "statement.period.end",
+        "value": "2026-04-30"
+       },
+       {
+        "evidence": "T2",
+        "field": "statement.extraction_status",
+        "value": "extracted_with_issues"
+       }
+      ]
+     }
+    ],
+    "dropped_findings": [
+     {
+      "claim": "The salary_credit_match outcome is provisional_match because the credit amount equals the gross salary rather than the net salary and window coverage is incomplete.",
+      "evidence": [
+       "T1"
+      ],
+      "reason": "field_not_in_claim"
+     }
+    ],
+    "open_questions": [
+     "Can the bank statement provide transactions prior to 2026-04-01 to cover the full window starting on 2026-03-26?"
+    ],
+    "salary_credit_match": {
+     "outcome": "provisional_match",
+     "reasons": [
+      "window_coverage_incomplete",
+      "amount_equals_gross_not_net"
+     ],
+     "provenance": {
+      "salary_slip": "caller_submitted",
+      "bank_statement": "caller_submitted",
+      "independently_verified": false,
+      "note": "Both extraction results were submitted by the caller. This service did not read the documents; it checked the submission's shape and internal consistency only, so a consistently edited submission cannot be detected. Treat every outcome as consistency between the submitted extractions, not proof that the salary was paid."
+     },
+     "window": {
+      "anchor": "2026-03-31",
+      "start": "2026-03-26",
+      "end": "2026-04-15",
+      "days_before": 5,
+      "days_after": 15
+     },
+     "window_coverage": {
+      "status": "incomplete",
+      "reasons": [
+       "window_starts_before_statement: 2026-03-26 to 2026-03-31 not covered"
+      ],
+      "statement_start": "2026-04-01",
+      "statement_end": "2026-04-30",
+      "period_source": "printed",
+      "unreadable_in_window": []
+     },
+     "salary_slip": {
+      "employee_name": "Priya Raman",
+      "employer_name": "Meridian Textiles Private Limited",
+      "pay_period": "2026-03",
+      "net_salary": "72500.00",
+      "gross_salary": "85000.00",
+      "currency": "INR"
+     },
+     "statement": {
+      "account_holder": "Priya Raman",
+      "period_start": "2026-04-01",
+      "period_end": "2026-04-30",
+      "currency": "INR",
+      "status": "extracted_with_issues",
+      "completeness": "complete"
+     },
+     "identity": {
+      "verified": false,
+      "name_comparison": "same",
+      "employee_name": "Priya Raman",
+      "account_holder": "Priya Raman",
+      "note": "Not verified. The employee name on the slip and the account holder on the statement are compared as lower-case word tokens of two caller-submitted strings. Identity verification needs evidence this endpoint does not have (KYC records, account ownership); the comparison never changes the outcome."
+     },
+     "match": {
+      "transaction": 1,
+      "date": "2026-04-01",
+      "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY MAR",
+      "credit": "85000.00",
+      "balance": "193228.55",
+      "lines": [
+       "p1:L9"
+      ],
+      "amount_kind": "gross",
+      "employer_evidence": "present",
+      "salary_keyword": true,
+      "period_label": "same_month",
+      "balance_continuity": "pass",
+      "balance_continuity_detail": "opening balance 108228.55 + 85000.00 = 193228.55",
+      "rank": [
+       0,
+       1,
+       1,
+       1
+      ],
+      "discrepancies": [
+       "amount_equals_gross_not_net"
+      ]
+     },
+     "candidates": [
+      {
+       "transaction": 1,
+       "date": "2026-04-01",
+       "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY MAR",
+       "credit": "85000.00",
+       "balance": "193228.55",
+       "lines": [
+        "p1:L9"
+       ],
+       "amount_kind": "gross",
+       "employer_evidence": "present",
+       "salary_keyword": true,
+       "period_label": "same_month",
+       "balance_continuity": "pass",
+       "balance_continuity_detail": "opening balance 108228.55 + 85000.00 = 193228.55",
+       "rank": [
+        0,
+        1,
+        1,
+        1
+       ],
+       "discrepancies": [
+        "amount_equals_gross_not_net"
+       ]
+      }
+     ],
+     "amount_only_credits": [],
+     "submission_checks": [
+      {
+       "name": "net_salary_on_line",
+       "result": "pass",
+       "detail": "72500.00 on p1:L13"
+      },
+      {
+       "name": "gross_salary_on_line",
+       "result": "pass",
+       "detail": "85000.00 on p1:L12"
+      },
+      {
+       "name": "pay_period_normalized",
+       "result": "pass",
+       "detail": "'March 2026' \u2192 2026-03"
+      }
+     ],
+     "reviewer_flags": [
+      "window_coverage_incomplete: a candidate could lie in the part of the window that was not read"
+     ],
+     "note": "Transaction matching only: evidence for a human reviewer about one credit. It does not verify the applicant's identity or the documents' authenticity, and it does not approve, reject or score a loan application."
+    },
+    "evidence": [
+     {
+      "id": "T1",
+      "tool": "salary_credit_match",
+      "args": {},
+      "result": {
+       "outcome": "provisional_match",
+       "reasons": [
+        "window_coverage_incomplete",
+        "amount_equals_gross_not_net"
+       ],
+       "window": {
+        "start": "2026-03-26",
+        "end": "2026-04-15",
+        "days_before": 5,
+        "days_after": 15
+       },
+       "window_coverage": {
+        "status": "incomplete",
+        "reasons": [
+         "window_starts_before_statement: 2026-03-26 to 2026-03-31 not covered"
+        ]
+       },
+       "slip": {
+        "pay_period": "2026-03",
+        "net_salary": "72500.00",
+        "gross_salary": "85000.00",
+        "currency": "INR",
+        "employer_name": "Meridian Textiles Private Limited"
+       },
+       "match": {
+        "transaction": 1,
+        "date": "2026-04-01",
+        "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY MAR",
+        "credit": "85000.00",
+        "amount_kind": "gross",
+        "employer_evidence": "present",
+        "salary_keyword": true,
+        "period_label": "same_month",
+        "balance_continuity": "pass",
+        "discrepancies": [
+         "amount_equals_gross_not_net"
+        ]
+       },
+       "candidates": [
+        {
+         "transaction": 1,
+         "date": "2026-04-01",
+         "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY MAR",
+         "credit": "85000.00",
+         "amount_kind": "gross",
+         "employer_evidence": "present",
+         "salary_keyword": true,
+         "period_label": "same_month",
+         "balance_continuity": "pass",
+         "discrepancies": [
+          "amount_equals_gross_not_net"
+         ]
+        }
+       ],
+       "candidates_total": 1,
+       "amount_only_credits": 0,
+       "identity": {
+        "verified": false,
+        "name_comparison": "same"
+       },
+       "independently_verified": false,
+       "reviewer_flags": [
+        "window_coverage_incomplete: a candidate could lie in the part of the window that was not read"
+       ]
+      }
+     },
+     {
+      "id": "T2",
+      "tool": "bank_summary",
+      "args": {},
+      "result": {
+       "statement": {
+        "account_holder": "Priya Raman",
+        "period": {
+         "start": "2026-04-01",
+         "end": "2026-04-30"
+        },
+        "currency": "INR",
+        "extraction_status": "extracted_with_issues",
+        "coverage": "complete",
+        "reconciliation_consistent": false
+       },
+       "basis": "parsed (ok) transactions with a readable date; ambiguous and unparsed rows are excluded and counted",
+       "month_filter": null,
+       "months": [
+        {
+         "month": "2026-04",
+         "credits_count": 2,
+         "credits_total": "85298.75",
+         "debits_count": 6,
+         "debits_total": "53683.60",
+         "net": "31615.15"
+        }
+       ],
+       "months_total": 1,
+       "excluded": {
+        "ambiguous_transactions": 0,
+        "undated_transactions": 0,
+        "unparsed_rows": 0
+       },
+       "largest_credit": {
+        "transaction": 1,
+        "date": "2026-04-01",
+        "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY MAR",
+        "amount": "85000.00"
+       },
+       "largest_debit": {
+        "transaction": 2,
+        "date": "2026-04-02",
+        "description": "RENT/UPI/Suresh Nair",
+        "amount": "22000.00"
+       },
+       "independently_verified": false
+      }
+     }
+    ],
+    "trace": [
+     {
+      "turn": 1,
+      "kind": "model",
+      "detail": {
+       "calls": [
+        "salary_credit_match"
+       ],
+       "text": null,
+       "finish_reason": "STOP",
+       "model": "gemini-3.5-flash-lite",
+       "usage": {
+        "prompt_tokens": 1466,
+        "output_tokens": 12,
+        "thoughts_tokens": null,
+        "total_tokens": 1478
+       },
+       "latency_ms": 2830.5,
+       "queue_ms": 0.0
+      }
+     },
+     {
+      "turn": 1,
+      "kind": "tool",
+      "detail": {
+       "tool": "salary_credit_match",
+       "evidence_id": "T1",
+       "status": "ok",
+       "error_code": null,
+       "args": {},
+       "raw_args": null,
+       "result_chars": 1408,
+       "latency_ms": 0.52
+      }
+     },
+     {
+      "turn": 2,
+      "kind": "model",
+      "detail": {
+       "calls": [
+        "bank_summary"
+       ],
+       "text": null,
+       "finish_reason": "STOP",
+       "model": "gemini-3.5-flash-lite",
+       "usage": {
+        "prompt_tokens": 1993,
+        "output_tokens": 10,
+        "thoughts_tokens": null,
+        "total_tokens": 2003
+       },
+       "latency_ms": 923.2,
+       "queue_ms": 0.0
+      }
+     },
+     {
+      "turn": 2,
+      "kind": "tool",
+      "detail": {
+       "tool": "bank_summary",
+       "evidence_id": "T2",
+       "status": "ok",
+       "error_code": null,
+       "args": {},
+       "raw_args": null,
+       "result_chars": 919,
+       "latency_ms": 0.1
+      }
+     },
+     {
+      "turn": 3,
+      "kind": "model",
+      "detail": {
+       "calls": [
+        "submit_findings"
+       ],
+       "text": null,
+       "finish_reason": "STOP",
+       "model": "gemini-3.5-flash-lite",
+       "usage": {
+        "prompt_tokens": 2351,
+        "output_tokens": 570,
+        "thoughts_tokens": null,
+        "total_tokens": 2921
+       },
+       "latency_ms": 2036.6,
+       "queue_ms": 0.0
+      }
+     },
+     {
+      "turn": 3,
+      "kind": "submit",
+      "detail": {
+       "status": "accepted",
+       "findings_kept": 3,
+       "findings_dropped": 1
+      }
+     }
+    ],
+    "verification": {
+     "findings_submitted": 4,
+     "findings_kept": 3,
+     "findings_dropped": 1,
+     "open_questions_dropped": 0,
+     "submit_rejections": []
+    },
+    "limits": {
+     "max_turns": 6,
+     "turns_used": 3,
+     "max_tool_calls": 8,
+     "tool_calls_used": 2,
+     "tool_calls_refused": 0,
+     "deadline_seconds": 90.0,
+     "deadline_soft": true
+    },
+    "usage": {
+     "prompt_tokens": 5810,
+     "output_tokens": 592,
+     "total_tokens": 6402
+    },
+    "model": "gemini-3.5-flash-lite",
+    "provenance": {
+     "documents": "caller_submitted",
+     "independently_verified": false,
+     "note": "The documents are extraction results submitted by the caller; the tools compute over them deterministically but did not re-read the PDFs, and the applicant's identity is not verified."
+    },
+    "elapsed_ms": 5811.1,
+    "note": "Findings are evidence summaries for a human reviewer, written by a model and checked deterministically against the tool results. The salary_credit_match block is authoritative. Nothing here approves, rejects or scores a loan application."
+   }
+  }
+ ]
+}
