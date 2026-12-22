@@ -132,6 +132,78 @@ class LLMClient(Protocol):
         ...
 
 
+# --- Tool calling (Phase 17) ------------------------------------------------------------------
+# Provider-neutral shapes for a function-calling conversation. The model only PROPOSES calls;
+# the caller (app/agent/loop.py) validates and executes them and sends the results back. No
+# provider-side automatic execution: the adapter must disable it.
+
+
+@dataclass(frozen=True)
+class ToolDeclaration:
+    name: str
+    description: str
+    parameters: dict[str, Any]
+    """JSON schema of the arguments (type object)."""
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    id: str | None
+    """Provider call id when it gives one; echoed back with the result."""
+    name: str
+    args: dict[str, Any]
+    """As the model produced them: UNVALIDATED."""
+
+
+@dataclass(frozen=True)
+class ToolResponse:
+    call_id: str | None
+    name: str
+    response: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class UserMessage:
+    text: str
+
+
+@dataclass(frozen=True)
+class ModelMessage:
+    text: str | None
+    calls: tuple[ToolCall, ...]
+    provider_content: Any = None
+    """The provider's own turn object, replayed verbatim (Gemini needs its thought signatures back)."""
+
+
+@dataclass(frozen=True)
+class ToolResultMessage:
+    results: tuple[ToolResponse, ...]
+
+
+Message = UserMessage | ModelMessage | ToolResultMessage
+
+
+@dataclass(frozen=True)
+class ToolStep:
+    """One model turn of a tool-calling conversation."""
+
+    text: str | None
+    calls: tuple[ToolCall, ...]
+    provider_content: Any
+    usage: LLMUsage
+    finish_reason: str
+    model: str
+    latency_ms: float
+
+
+class ToolCallingClient(LLMClient, Protocol):
+    def generate_with_tools(self, system: str, messages: list[Message], tools: list[ToolDeclaration], *,
+                            max_output_tokens: int) -> ToolStep:
+        """Blocking; one model turn. Returns proposed calls and/or text, never executes anything.
+        Raises LLMError subclasses only."""
+        ...
+
+
 # --- Configuration ----------------------------------------------------------------------------
 
 

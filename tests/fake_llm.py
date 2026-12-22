@@ -7,7 +7,16 @@
 * a callable(prompt: PromptParts) -> any of the above, computed at call time
   (used to mutate the database "during generation").
 Every call is recorded in `calls` so tests can assert on the exact prompt
-parts the handler sent."""
+parts the handler sent.
+
+Tool calling (Phase 17): `generate_with_tools` answers from a SEPARATE script,
+`tool_steps`, so a test can queue slip-extraction answers and agent turns
+independently. Each item may be
+* a dict {"calls": [{"name": ..., "args": {...}, "id"?: ...}], "text"?: str} -> one model turn,
+* an Exception instance -> raised,
+* a callable(system, messages, tools) -> any of the above, computed at call time
+  (used to read the tool results the loop sent back).
+Every turn is recorded in `tool_calls_log`."""
 
 from __future__ import annotations
 
@@ -15,7 +24,7 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-from app.llm import LLMIdentity, LLMResult, LLMUsage, PromptParts
+from app.llm import LLMIdentity, LLMResult, LLMUsage, Message, PromptParts, ToolCall, ToolDeclaration, ToolStep
 
 Scripted = dict[str, Any] | str | Exception | Callable[[PromptParts], Any]
 
@@ -32,6 +41,8 @@ class FakeLLM:
         self.identity = LLMIdentity(provider="fake", model=model, timeout_seconds=1.0, retries=0)
         self.responses: list[Scripted] = list(responses or [])
         self.calls: list[dict[str, Any]] = []
+        self.tool_steps: list[Any] = []
+        self.tool_calls_log: list[dict[str, Any]] = []
 
     def generate(self, prompt: PromptParts, *, response_schema: dict[str, Any], max_output_tokens: int) -> LLMResult:
         self.calls.append({"prompt": prompt, "schema": response_schema, "max_output_tokens": max_output_tokens})
@@ -46,3 +57,19 @@ class FakeLLM:
         return LLMResult(text=text, usage=LLMUsage(prompt_tokens=100 + len(prompt.evidence) // 4, output_tokens=len(text) // 4, thoughts_tokens=0,
                                                    total_tokens=100 + len(prompt.evidence) // 4 + len(text) // 4),
                          finish_reason="STOP", model=self.identity.model, latency_ms=1.5)
+
+    def generate_with_tools(self, system: str, messages: list[Message], tools: list[ToolDeclaration], *, max_output_tokens: int) -> ToolStep:
+        self.tool_calls_log.append({"system": system, "messages": list(messages), "tools": list(tools), "max_output_tokens": max_output_tokens})
+        if not self.tool_steps:
+            raise AssertionError("FakeLLM.generate_with_tools was called without a scripted step")
+        scripted = self.tool_steps.pop(0)
+        if callable(scripted) and not isinstance(scripted, Exception):
+            scripted = scripted(system, messages, tools)
+        if isinstance(scripted, Exception):
+            raise scripted
+        n = len(self.tool_calls_log)
+        calls = tuple(ToolCall(id=c.get("id", f"call-{n}-{i}"), name=c["name"], args=c.get("args", {})) for i, c in enumerate(scripted.get("calls", [])))
+        text = scripted.get("text")
+        return ToolStep(text=text, calls=calls, provider_content=None,
+                        usage=LLMUsage(prompt_tokens=200 * n, output_tokens=20 + 10 * len(calls), thoughts_tokens=0, total_tokens=200 * n + 20 + 10 * len(calls)),
+                        finish_reason="STOP", model=self.identity.model, latency_ms=2.0)
