@@ -1,0 +1,56 @@
+{
+  "_comment": "Bank statements for the salary-credit matching fixtures (Phase 16). Fictional bank, people and employers. Rendered by scripts/synthetic_bank_statements.py: render_statement (unchanged); build with scripts/synthetic_salary_verification.py build.",
+  "statements": [
+    {
+      "id": "v01",
+      "title": "two months, January and February salary credits from the slip's employer; February's falls inside s10's window",
+      "bank": "Meridian Cooperative Bank", "account_holder": "Kiran Bhatt", "account_number": "XXXXXX7310", "currency": "INR",
+      "period_printed": "01 Feb 2026 to 31 Mar 2026", "period": ["2026-02-01", "2026-03-31"],
+      "layout": "split", "date_format": "dmy_text", "rows_per_page": 28, "header_every_page": true, "opening_balance": "40000.00",
+      "transactions": [
+        {"date": "2026-02-02", "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY JAN", "amount": "35930.00", "category": "salary"},
+        {"date": "2026-02-05", "description": "RENT/UPI/Suresh Nair", "amount": "-15000.00", "category": "rent"},
+        {"date": "2026-02-11", "description": "UPI/DR/4123388/Rajesh Kirana Store", "amount": "-1240.50", "category": "purchase"},
+        {"date": "2026-02-19", "description": "ELECTRICITY BILL/CITY POWER UTILITY", "amount": "-1860.00", "category": "utilities"},
+        {"date": "2026-03-02", "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY FEB", "amount": "35930.00", "category": "salary"},
+        {"date": "2026-03-04", "description": "EMI/HOME LOAN/A-4471", "amount": "-12500.00", "category": "loan_emi"},
+        {"date": "2026-03-10", "description": "CARD PMT/VISA XX4411", "amount": "-6400.00", "category": "card_payment"},
+        {"date": "2026-03-18", "description": "INTEREST CREDIT/SAVINGS", "amount": "312.00", "category": "interest"},
+        {"date": "2026-03-28", "description": "MOBILE RECHARGE/AIRWAVE TELECOM", "amount": "-499.00", "category": "utilities"}
+      ]
+    },
+    {
+      "id": "v02",
+      "title": "the March salary from the slip's employer is credited twice inside s05's window (then reversed): two equally good candidates",
+      "bank": "Meridian Cooperative Bank", "account_holder": "Suresh Pillai", "account_number": "XXXXXX5528", "currency": "INR",
+      "period_printed": "01 Mar 2026 to 30 Apr 2026", "period": ["2026-03-01", "2026-04-30"],
+      "layout": "split", "date_format": "dmy_text", "rows_per_page": 28, "header_every_page": true, "opening_balance": "61000.00",
+      "transactions": [
+        {"date": "2026-03-02", "description": "NEFT CR/NILGIRI ENGINEERING WORKS/SALARY FEB", "amount": "84800.00", "category": "salary"},
+        {"date": "2026-03-06", "description": "RENT/UPI/Lakshmi Estates", "amount": "-28000.00", "category": "rent"},
+        {"date": "2026-03-15", "description": "UPI/DR/QuickBite Foods 8812", "amount": "-640.00", "category": "purchase"},
+        {"date": "2026-03-31", "description": "NEFT CR/NILGIRI ENGINEERING WORKS/SALARY MAR", "amount": "84800.00", "category": "salary"},
+        {"date": "2026-04-03", "description": "EMI/CAR LOAN/C-3390", "amount": "-16200.00", "category": "loan_emi"},
+        {"date": "2026-04-06", "description": "NEFT CR/NILGIRI ENGINEERING WORKS/SALARY MAR", "amount": "84800.00", "category": "salary"},
+        {"date": "2026-04-09", "description": "NEFT DR/NILGIRI ENGINEERING WORKS/REVERSAL", "amount": "-84800.00", "category": "transfer_out"},
+        {"date": "2026-04-20", "description": "ELECTRICITY BILL/CITY POWER UTILITY", "amount": "-2300.00", "category": "utilities"}
+      ]
+    },
+    {
+      "id": "v03",
+      "title": "the December salary credit inside s04's window prints its amount as 2O,340.00 (letter O): an unreadable row in the window, never guessed",
+      "bank": "Meridian Cooperative Bank", "account_holder": "Meera Joseph", "account_number": "XXXXXX2046", "currency": "INR",
+      "period_printed": "01 Dec 2025 to 31 Jan 2026", "period": ["2025-12-01", "2026-01-31"],
+      "layout": "split", "date_format": "dmy_text", "rows_per_page": 28, "header_every_page": true, "opening_balance": "18500.00",
+      "corrupt": {"4": {"field": "credit", "printed": "2O,340.00"}},
+      "transactions": [
+        {"date": "2025-12-01", "description": "NEFT CR/SUNDARAM DENTAL CLINIC/SALARY NOV", "amount": "20340.00", "category": "salary"},
+        {"date": "2025-12-05", "description": "RENT/UPI/Joseph Varghese", "amount": "-9000.00", "category": "rent"},
+        {"date": "2025-12-14", "description": "UPI/DR/QuickBite Foods 8812", "amount": "-860.00", "category": "purchase"},
+        {"date": "2026-01-01", "description": "NEFT CR/SUNDARAM DENTAL CLINIC/SALARY DEC", "amount": "20340.00", "category": "salary"},
+        {"date": "2026-01-06", "description": "ATM WDL/KOCHI-MG ROAD-01/CASH", "amount": "-3000.00", "category": "cash_withdrawal"},
+        {"date": "2026-01-20", "description": "INTEREST CREDIT/SAVINGS", "amount": "96.00", "category": "interest"}
+      ]
+    }
+  ]
+}
