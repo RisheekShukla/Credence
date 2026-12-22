@@ -1280,13 +1280,21 @@ async def generate_bounded(state, llm: LLMClient, prompt: PromptParts, *, respon
     the worker thread). Note: `anyio.to_thread.run_sync(abandon_on_cancel=False)`
     does NOT give this guarantee against a native `task.cancel()`
     (tests/test_rag_cancellation.py), which is why the callback is used."""
+    # The RAG handler passes nothing and gets its own schema and allowance; the financial endpoint passes its own.
+    work = functools.partial(llm.generate, prompt, response_schema=OUTPUT_SCHEMA if response_schema is None else response_schema, max_output_tokens=max_output_tokens)
+    return await run_bounded(state, work)
+
+
+async def run_bounded(state, work):
+    """The slot discipline of `generate_bounded` for any blocking provider call
+    (`work()` runs in a worker thread): one of the LLM_MAX_CONCURRENT_REQUESTS
+    slots, released by the future's done-callback, await shielded. Used by the
+    agent loop for each model turn. Returns (result, queue wait in ms)."""
     slots: asyncio.Semaphore = state.llm_slots
     t_queue = time.perf_counter()
     await slots.acquire()  # cancelled while waiting → nothing acquired, nothing to release
     queue_ms = (time.perf_counter() - t_queue) * 1000
     state.llm_in_flight += 1
-    # The RAG handler passes nothing and gets its own schema and allowance; the financial endpoint passes its own.
-    work = functools.partial(llm.generate, prompt, response_schema=OUTPUT_SCHEMA if response_schema is None else response_schema, max_output_tokens=max_output_tokens)
     future = asyncio.get_running_loop().run_in_executor(None, work)
 
     def release(_done: asyncio.Future) -> None:

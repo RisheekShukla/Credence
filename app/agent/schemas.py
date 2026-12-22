@@ -1,0 +1,100 @@
+"""Request / response models for POST /agent/assess (Phase 17)."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+from app import config
+from app.findoc.bank_schemas import BankStatementExtractionResponse
+from app.findoc.salary_match_schemas import SalaryCreditMatchResponse
+from app.findoc.schemas import SalarySlipExtractionResponse
+
+
+class AgentAssessRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=config.AGENT_QUESTION_MAX_CHARS)
+    salary_slip: SalarySlipExtractionResponse | None = Field(None, description="The body of POST /financial/salary-slip/extract, unchanged.")
+    bank_statement: BankStatementExtractionResponse | None = Field(None, description="The body of POST /financial/bank-statement/extract, unchanged.")
+    days_before: int = Field(config.SALARY_MATCH_DAYS_BEFORE, ge=0, le=config.SALARY_MATCH_MAX_DAYS_BEFORE,
+                             description="Salary-match window, set by the caller; the model cannot change it.")
+    days_after: int = Field(config.SALARY_MATCH_DAYS_AFTER, ge=0, le=config.SALARY_MATCH_MAX_DAYS_AFTER)
+
+    @model_validator(mode="after")
+    def _documents(self) -> "AgentAssessRequest":
+        if self.salary_slip is None and self.bank_statement is None:
+            raise ValueError("provide at least one of salary_slip, bank_statement")
+        if not self.question.strip():
+            raise ValueError("question is blank")
+        return self
+
+
+class FindingModel(BaseModel):
+    id: str
+    claim: str = Field(description="Written by the model; checked, never rewritten.")
+    topic: Literal["salary_credit", "cashflow", "transactions", "data_gap"]
+    evidence: list[str] = Field(description="Evidence ids (see `evidence`) the claim cites; all exist.")
+    salary_outcome: str | None = Field(description="Copied by the server from the cited salary_credit_match result, never from the model.")
+
+
+class DroppedFindingModel(BaseModel):
+    claim: str
+    evidence: list[str]
+    reason: Literal["unknown_evidence", "salary_outcome_mismatch", "salary_outcome_without_evidence", "unsupported_value", "overstated_certainty", "decision_language"]
+
+
+class EvidenceModel(BaseModel):
+    id: str
+    tool: str
+    args: dict[str, Any] = Field(description="Validated arguments.")
+    result: dict[str, Any] = Field(description="Exactly what the model was shown (without the budget counters).")
+
+
+class TraceStepModel(BaseModel):
+    turn: int
+    kind: Literal["model", "tool", "submit", "notice"]
+    detail: dict[str, Any]
+
+
+class AgentLimitsModel(BaseModel):
+    max_turns: int
+    turns_used: int
+    max_tool_calls: int
+    tool_calls_used: int
+    tool_calls_refused: int
+    deadline_seconds: float
+    deadline_soft: Literal[True] = True
+
+
+class AgentVerificationModel(BaseModel):
+    findings_submitted: int
+    findings_kept: int
+    findings_dropped: int
+    open_questions_dropped: int
+    submit_rejections: list[str] = Field(description="submit_findings calls refused before validation (shape, not alone in its turn).")
+
+
+class AgentProvenanceModel(BaseModel):
+    documents: Literal["caller_submitted"] = "caller_submitted"
+    independently_verified: Literal[False] = False
+    note: str
+
+
+class AgentAssessResponse(BaseModel):
+    status: Literal["completed", "incomplete"]
+    stopped_reason: Literal["completed", "turn_limit", "deadline", "provider_error"]
+    error_code: str | None = Field(description="The provider error code when stopped_reason is provider_error.")
+    findings: list[FindingModel]
+    dropped_findings: list[DroppedFindingModel]
+    open_questions: list[str]
+    salary_credit_match: SalaryCreditMatchResponse | None = Field(
+        description="The deterministic result of the last salary_credit_match call, exactly as computed. Authoritative over any finding text.")
+    evidence: list[EvidenceModel]
+    trace: list[TraceStepModel]
+    verification: AgentVerificationModel
+    limits: AgentLimitsModel
+    usage: dict[str, int]
+    model: str
+    provenance: AgentProvenanceModel
+    elapsed_ms: float
+    note: str

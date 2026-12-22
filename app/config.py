@@ -400,3 +400,23 @@ SALARY_MATCH_DAYS_BEFORE: Final[int] = 5
 SALARY_MATCH_DAYS_AFTER: Final[int] = 15
 SALARY_MATCH_MAX_DAYS_BEFORE: Final[int] = 31
 SALARY_MATCH_MAX_DAYS_AFTER: Final[int] = 45
+
+# --- Agent layer (Phase 17) -------------------------------------------------------------------------
+# A bounded tool-calling loop over the financial tools. The model chooses which tool to call; every
+# number comes from deterministic code over the documents the CALLER submitted with the request.
+AGENT_MAX_TURNS: Final[int] = 6
+"""Model calls per request, including the one that submits the findings."""
+AGENT_MAX_TOOL_CALLS: Final[int] = 8
+"""Executed data-tool calls per request (submit_findings is not counted: it ends the loop)."""
+AGENT_MAX_OUTPUT_TOKENS: Final[int] = 2048
+AGENT_DEADLINE_SECONDS: Final[float] = 90.0
+"""SOFT: checked before each model call, never interrupts one (same rule as the bank-statement deadline)."""
+AGENT_TX_PAGE_MAX: Final[int] = 20
+"""bank_transactions returns at most this many rows per call."""
+AGENT_TX_PAGE_DEFAULT: Final[int] = 10
+AGENT_DESCRIPTION_MAX_CHARS: Final[int] = 80
+"""Narrations are cut to this length in tool results (marked with a trailing '…')."""
+AGENT_TOOL_RESULT_MAX_CHARS: Final[int] = 8000
+"""Safety net: a tool result whose JSON is longer is replaced by an error, never silently truncated."""
+AGENT_MAX_FINDINGS: Final[int] = 10
+AGENT_QUESTION_MAX_CHARS: Final[int] = 500
