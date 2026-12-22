@@ -1,0 +1,17 @@
+{
+  "_comment": "Salary-slip / bank-statement pairs with the expected deterministic outcome (Phase 16). Slips from data/synthetic/salary_slips (s*), statements from data/synthetic/bank_statements (b*) or data/synthetic/salary_verification (v*). Default window -5/+15 days unless days_before/days_after are given.",
+  "cases": [
+    {"id": "c01", "slip": "s10", "statement": "v01", "title": "clean: February net credited on 2 March by the named employer; January's equal salary lies outside the window",
+     "expect": {"outcome": "matched", "match_transaction": 5, "window_coverage": "complete", "name_comparison": "same", "candidates": 1}},
+    {"id": "c02", "slip": "s01", "statement": "b04", "title": "the credit equals GROSS (85,000), not net (72,500); statement starts 1 April so 26-31 March is not covered",
+     "expect": {"outcome": "provisional_match", "match_transaction": 1, "reasons_include": ["window_coverage_incomplete", "amount_equals_gross_not_net"], "window_coverage": "incomplete", "name_comparison": "same", "candidates": 1}},
+    {"id": "c03", "slip": "s05", "statement": "v02", "title": "the March salary is credited twice in the window: two equal candidates",
+     "expect": {"outcome": "ambiguous", "window_coverage": "complete", "name_comparison": "same", "candidates": 2}},
+    {"id": "c04", "slip": "s04", "statement": "v03", "title": "the only salary row in the window has an unreadable amount: no candidate, but the window is not fully readable",
+     "expect": {"outcome": "inconclusive", "window_coverage": "incomplete", "unreadable_in_window": 1, "name_comparison": "same", "candidates": 0}},
+    {"id": "c05", "slip": "s01", "statement": "b01", "title": "window 26 Mar - 15 Apr runs past a March statement; the 1 March credit is February's salary and outside the window",
+     "expect": {"outcome": "inconclusive", "window_coverage": "incomplete", "name_comparison": "same", "candidates": 0}},
+    {"id": "c06", "slip": "s01", "statement": "v02", "title": "another person's statement fully covering the window: no credit of 72,500 or 85,000",
+     "expect": {"outcome": "not_found", "window_coverage": "complete", "name_comparison": "different", "candidates": 0}}
+  ]
+}

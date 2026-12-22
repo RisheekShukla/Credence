@@ -390,3 +390,13 @@ BANKSTMT_MAX_PROVIDER_CALLS: Final[int] = 15
 BANKSTMT_MAX_OUTPUT_TOKENS: Final[int] = 4096
 """Output allowance for the extraction call: line items with source references
 need more room than a grounded answer."""
+
+# --- Salary-slip ↔ bank-credit matching (Phase 16) -------------------------------------------------
+# Deterministic, no provider call. The window is anchored on the last day of the slip's pay period:
+# [anchor − days_before, anchor + days_after]. −5/+15 is an EXPERIMENTAL default (salaries are often
+# credited in the last days of the month or the first two weeks after it); it has not been calibrated
+# on real payroll data. Both bounds can be overridden per request within the maxima below.
+SALARY_MATCH_DAYS_BEFORE: Final[int] = 5
+SALARY_MATCH_DAYS_AFTER: Final[int] = 15
+SALARY_MATCH_MAX_DAYS_BEFORE: Final[int] = 31
+SALARY_MATCH_MAX_DAYS_AFTER: Final[int] = 45
