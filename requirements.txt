@@ -36,5 +36,8 @@ google-genai==3.9.0
 # langsmith come with it: LangSmith tracing is forced off per invocation
 # (tracing_context(enabled=False), tests/test_agent_parity.py), so they are pinned too.
 langgraph==1.3.6
+# Persistent assessments (Phase 20): the official PostgreSQL checkpointer, used through its sync
+# PostgresSaver (psycopg async does not run on Windows' default event loop; app/agent/checkpoint.py).
+langgraph-checkpoint-postgres==3.3.0
 langchain-core==1.9.6
 langsmith==0.18.2

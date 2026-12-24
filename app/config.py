@@ -440,6 +440,26 @@ AGENT_POLICY_RESULT_MAX_CHARS: Final[int] = 10000
 """policy_lookup's own result limit (five passages do not fit the 8000 of the financial tools)."""
 AGENT_POLICY_QUOTE_MIN_CHARS: Final[int] = 20
 AGENT_POLICY_QUOTE_MAX_CHARS: Final[int] = 300
+# Persistent assessments with human review (Phase 20): LangGraph PostgreSQL checkpointer + our own lifecycle table.
+# Synthetic data and local development only (loopback routes, loopback database host, explicit attestation).
+ASSESSMENT_RETENTION_DAYS_ENV: Final[str] = "ASSESSMENT_RETENTION_DAYS"
+ASSESSMENT_RETENTION_DAYS_DEFAULT: Final[int] = 30
+"""Rows, reviews and checkpoints (incl. the submitted documents) are purged this many days after creation."""
+ASSESSMENT_LEASE_SECONDS: Final[int] = 300
+"""A claimed run renews its lease every third of this; an expired lease means the process died."""
+ASSESSMENT_MAX_ATTEMPTS: Final[int] = 3
+"""Claims since the last stable state; past it the assessment fails instead of crash-looping."""
+ASSESSMENT_MAX_RUNNING: Final[int] = 2
+ASSESSMENT_MAX_REVISIONS: Final[int] = 2
+ASSESSMENT_REVISION_TURNS: Final[int] = 3
+ASSESSMENT_REVISION_TOOL_CALLS: Final[int] = 4
+ASSESSMENT_SWEEP_SECONDS: Final[float] = 30.0
+"""Recovery sweep (expired leases, queued rows without a task); also runs once at startup."""
+ASSESSMENT_PURGE_SECONDS: Final[float] = 3600.0
+ASSESSMENT_COMMENT_MAX_CHARS: Final[int] = 1000
+ASSESSMENT_CHECKPOINT_POOL_MAX: Final[int] = 4
+ASSESSMENT_CHECKPOINT_TABLES: Final[tuple[str, ...]] = ("checkpoints", "checkpoint_blobs", "checkpoint_writes", "checkpoint_migrations")
+"""Created by langgraph-checkpoint-postgres setup() during `python -m app.db migrate`; checked at startup."""
 # Which orchestrator sequences the agent's turns (Phase 18). Both run the same step functions
 # (app/agent/loop.py) and are held to identical results by tests/test_agent_parity.py.
 AGENT_ORCHESTRATOR_ENV: Final[str] = "AGENT_ORCHESTRATOR"

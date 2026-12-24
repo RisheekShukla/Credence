@@ -5,6 +5,7 @@ and the inference gate is per process.
 """
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
@@ -21,7 +22,7 @@ from app.config import (
     OCR_MAX_WAITING,
     OCR_WAIT_TIMEOUT_SECONDS,
 )
-from app.db import Database, database_url
+from app.db import Database, database_url, local_database
 from app.embedding import EmbeddingModel
 from app.errors import register_exception_handlers
 from app.findoc.api import router as financial_router
@@ -29,6 +30,7 @@ from app.findoc.bank_api import router as bank_statement_router
 from app.findoc.salary_match_api import router as salary_match_router
 from app.agent.api import orchestrator_from_env, router as agent_router, runner_for
 from app.agent.policy import DatabasePolicySource
+from app.agent.assessments_api import router as assessments_router
 from app.findoc.ocr import OCRConfig, load_ocr_if_configured
 from app.inference import InferenceGate
 from app.keyword_index import KeywordIndex, elasticsearch_index, elasticsearch_url
@@ -38,6 +40,8 @@ from app.reranker import RerankerModel
 
 FROM_ENV = object()
 """Sentinel: read DATABASE_URL / ELASTICSEARCH_URL at startup (the normal case)."""
+
+log = logging.getLogger("credence")
 
 
 def create_app(
@@ -120,9 +124,35 @@ def create_app(
             if app.state.db is not None:
                 app.state.db.close()
             raise
+        # Persistent assessments (Phase 20): only with a database on a loopback host (local development).
+        app.state.assessments, app.state.assessments_disabled_reason, checkpoint_pool = None, None, None
+        try:
+            if app.state.db is None:
+                app.state.assessments_disabled_reason = "no database configured"
+            elif not local_database(str(url)):
+                app.state.assessments_disabled_reason = "the database is not on a loopback host (persistent assessments are local-only)"
+                log.warning("persistent assessments disabled: %s", app.state.assessments_disabled_reason)
+            else:
+                from app.agent import checkpoint
+                from app.agent.assessments import Runner
+                checkpoint_pool = checkpoint.open_pool(str(url))
+                app.state.assessments = Runner(app.state, app.state.db, checkpoint.saver_for(checkpoint_pool))
+                await app.state.assessments.start()  # recovers what a previous process left unfinished
+        except Exception:
+            if checkpoint_pool is not None:
+                checkpoint_pool.close()
+            if app.state.keyword_index is not None:
+                app.state.keyword_index.close()
+            if app.state.db is not None:
+                app.state.db.close()
+            raise
         try:
             yield
         finally:
+            if app.state.assessments is not None:
+                await app.state.assessments.stop()
+            if checkpoint_pool is not None:
+                checkpoint_pool.close()
             if app.state.keyword_index is not None:
                 app.state.keyword_index.close()
             if app.state.db is not None:
@@ -131,12 +161,14 @@ def create_app(
     app = FastAPI(title="Credence Document Service", version="0.3.0", lifespan=lifespan)
     app.add_middleware(BodySizeLimitMiddleware, max_body_bytes=MAX_REQUEST_BYTES)
     app.add_middleware(playground.LoopbackOnly)  # /playground* only answers to the loopback peer
+    app.add_middleware(playground.LoopbackOnly, prefix="/agent/assessments")  # persistent assessments: local development only
     register_exception_handlers(app)
     app.include_router(router)
     app.include_router(financial_router)  # financial documents (Phase 14): stateless, separate from the RAG pipeline
     app.include_router(bank_statement_router)  # bank statements (Phase 15)
     app.include_router(salary_match_router)  # salary slip ↔ bank credit matching (Phase 16): deterministic, no provider call
     app.include_router(agent_router)  # bounded tool-calling agent over the financial tools (Phase 17)
+    app.include_router(assessments_router)  # persistent assessments + human review (Phase 20), local-only
     app.include_router(playground.router)  # local developer page; not part of the API contract
     app.mount("/playground/static", playground.static_files, name="playground-static")
 

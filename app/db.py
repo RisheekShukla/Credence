@@ -96,6 +96,15 @@ def database_name(conninfo: str) -> str | None:
     return psycopg.conninfo.conninfo_to_dict(conninfo).get("dbname")
 
 
+LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def local_database(conninfo: str) -> bool:
+    """True when every host in the URL is a loopback address (or none is given: a local socket)."""
+    host = psycopg.conninfo.conninfo_to_dict(conninfo).get("host") or "localhost"
+    return all(h.strip() in LOOPBACK_HOSTS for h in str(host).split(","))
+
+
 # --- Migrations --------------------------------------------------------------------------
 
 
@@ -138,6 +147,10 @@ def apply_migrations(conninfo: str) -> list[int]:
                 conn.execute(path.read_text(encoding="utf-8"))
                 conn.execute("INSERT INTO schema_migrations (version) VALUES (%s)", (version,))
             applied.append(version)
+    # The LangGraph checkpoint tables (persistent assessments) are the library's own schema, created and
+    # upgraded by its setup(); run here so one `migrate` prepares everything the service expects.
+    from app.agent.checkpoint import setup_tables
+    setup_tables(conninfo)
     return applied
 
 
@@ -200,11 +213,14 @@ class Database:
                 raise DatabaseSchemaError("pgvector extension is not installed in this database")
             has_table = conn.execute("SELECT to_regclass('schema_migrations') IS NOT NULL AS ok").fetchone()
             current = _current_version(conn) if has_table and has_table["ok"] else 0
+            missing = [t for t in config.ASSESSMENT_CHECKPOINT_TABLES if not conn.execute("SELECT to_regclass(%s) IS NOT NULL AS ok", (t,)).fetchone()["ok"]]
         if current != expected:
             raise DatabaseSchemaError(
                 f"schema is at version {current}, code expects {expected}; "
                 "run: python -m app.db migrate"
             )
+        if missing:
+            raise DatabaseSchemaError(f"checkpoint tables missing ({', '.join(missing)}); run: python -m app.db migrate")
 
     @contextmanager
     def connection(self, timeout: float = config.DB_POOL_WAIT_TIMEOUT_SECONDS) -> Iterator[psycopg.Connection]:

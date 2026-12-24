@@ -112,3 +112,64 @@ class AgentAssessResponse(BaseModel):
     provenance: AgentProvenanceModel
     elapsed_ms: float
     note: str
+
+
+# --- persistent assessments with human review (Phase 20) ------------------------------------------------
+
+AssessmentStatus = Literal["queued", "running", "awaiting_review", "resuming", "released", "failed"]
+
+
+class AssessmentCreateRequest(AgentAssessRequest):
+    synthetic_data: Literal[True] = Field(
+        description="Required attestation: the documents are synthetic. Persistent assessments store them (up to the retention "
+                    "period) and are for synthetic data and local development only.")
+
+
+class AssessmentReviewRequest(BaseModel):
+    decision: Literal["release", "revise"] = Field(
+        description="release: file the evidence report as it is (no model call). revise: send the comment back to the agent for a "
+                    "revised report. Neither is a loan decision.")
+    comment: str | None = Field(None, max_length=config.ASSESSMENT_COMMENT_MAX_CHARS, description="Required for revise.")
+    reviewer: str = Field(min_length=1, max_length=80, description="A label for the review history; not authenticated.")
+    expected_version: int = Field(ge=1, description="The `version` the reviewer saw; another value means someone else acted first (409).")
+
+    @model_validator(mode="after")
+    def _comment(self) -> "AssessmentReviewRequest":
+        if self.decision == "revise" and not (self.comment or "").strip():
+            raise ValueError("a revision needs a comment")
+        return self
+
+
+class AssessmentReviewModel(BaseModel):
+    id: str
+    report_version: int
+    decision: Literal["release", "revise"]
+    comment: str | None
+    reviewer: str
+    created_at: str
+    applied_at: str | None = Field(description="revise: when the revised report was stored; null while the agent works on it.")
+
+
+class AssessmentSummaryModel(BaseModel):
+    assessment_id: str
+    status: AssessmentStatus
+    version: int
+    report_version: int
+    revisions: int
+    attempts: int
+    error_code: str | None
+    created_at: str
+    updated_at: str
+    released_at: str | None
+    expires_at: str
+
+
+class AssessmentModel(AssessmentSummaryModel):
+    max_revisions: int
+    report: AgentAssessResponse | None = Field(description="The latest report, in the POST /agent/assess response shape.")
+    reviews: list[AssessmentReviewModel]
+    note: str
+
+
+class AssessmentListModel(BaseModel):
+    assessments: list[AssessmentSummaryModel]

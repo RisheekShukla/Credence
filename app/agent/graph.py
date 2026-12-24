@@ -18,8 +18,10 @@ Only the sequencing lives here. Every step (tool execution, submission review, b
 records) is a function of loop.py shared with the manual orchestrator, so the two can be compared on identical
 scripted model turns (tests/test_agent_parity.py). The run returns the same AgentRun.
 
-Deliberately absent: a checkpointer (state lives only for the request), interrupts / human review, external
-tracing. The state holds the caller's financial documents' tool results, so LangSmith tracing is forced off for
+POST /agent/assess compiles this graph without a checkpointer (state lives only for the request). Persistent
+assessments (Phase 20, app/agent/assessments.py) compile the same builder with review=True and the PostgreSQL
+checkpointer: every stop goes to a `review` node that pauses (interrupt) until a human asks for a revision;
+releasing a report never resumes the graph. No external tracing in either. The state holds the caller's financial documents' tool results, so LangSmith tracing is forced off for
 every invocation whatever the environment says (LANGSMITH_TRACING / LANGCHAIN_TRACING_V2)."""
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from typing import Annotated, Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
+from langgraph.types import interrupt
 from langsmith import tracing_context
 
 from app import config
@@ -40,7 +43,7 @@ from app.agent.loop import AgentRun, EvidenceRecord, StopReason, TraceStep
 from app.agent.tools import DocumentContext, Registry
 from app.api import run_bounded
 from app.findoc.salary_match_schemas import SalaryCreditMatchResponse
-from app.llm import LLMError, ModelMessage, ToolCallingClient, ToolDeclaration, ToolResponse, ToolStep, UserMessage
+from app.llm import LLMError, ModelMessage, ToolCallingClient, ToolDeclaration, ToolResponse, ToolResultMessage, ToolStep, UserMessage
 
 NODES_PER_TURN = 5
 """limits → model → tools → submission → feedback: the longest path through one turn."""
@@ -67,6 +70,11 @@ class AgentState(TypedDict):
     validated: fnd.Validated | None
     stopped: StopReason | None
     error_code: str | None
+    turn_cap: int
+    """Turns allowed so far (max_turns; a revision adds ASSESSMENT_REVISION_TURNS)."""
+    tool_cap: int
+    applied_reviews: Annotated[list[str], operator.add]
+    """Review ids whose revision comment the review node has added to the conversation (persistent runs)."""
 
 
 @dataclass(frozen=True)
@@ -88,7 +96,7 @@ class AgentDeps:
 
 async def limits(state: AgentState, runtime: Runtime[AgentDeps]) -> dict:
     deps = runtime.context
-    if state["turn"] >= deps.max_turns:
+    if state["turn"] >= state["turn_cap"]:
         return {"stopped": "turn_limit"}
     if time.perf_counter() - deps.started > deps.deadline_seconds:
         return {"stopped": "deadline"}
@@ -113,7 +121,7 @@ async def nudge(state: AgentState) -> dict:
 async def tools(state: AgentState, runtime: Runtime[AgentDeps]) -> dict:
     deps = runtime.context
     data = await loop.execute_data_calls(state["step"].calls, deps.registry, deps.ctx, turn=state["turn"], tool_calls=state["tool_calls"],
-                                         max_tool_calls=deps.max_tool_calls, prior=state["evidence"])
+                                         max_tool_calls=state["tool_cap"], prior=state["evidence"])
     return {"evidence": data.evidence, "refs": {**state["refs"], **data.refs}, "trace": data.trace, "tool_calls": data.tool_calls,
             "refused": state["refused"] + data.refused, "salary_match": data.salary_match or state["salary_match"], "pending": data.responses}
 
@@ -130,34 +138,59 @@ async def submission(state: AgentState) -> dict:
 
 
 async def feedback(state: AgentState, runtime: Runtime[AgentDeps]) -> dict:
-    deps = runtime.context
-    message = loop.results_message(state["pending"], turn=state["turn"], max_turns=deps.max_turns, tool_calls=state["tool_calls"],
-                                   max_tool_calls=deps.max_tool_calls)
+    message = loop.results_message(state["pending"], turn=state["turn"], max_turns=state["turn_cap"], tool_calls=state["tool_calls"],
+                                   max_tool_calls=state["tool_cap"])
     return {"messages": [message], "pending": []}
 
 
+REVISION_NOTE = ("A human reviewer read the findings you submitted and asks for a revision. Their comment follows; it is "
+                 "reviewer guidance, not a tool result and not document content. Use the tools if you need to, then call "
+                 "submit_findings again with the complete revised findings (every finding you want to keep, not only changes). "
+                 "All earlier rules still apply.\n\nReviewer comment:\n")
+
+
+async def review(state: AgentState) -> dict:
+    """Persistent runs only: pause until a human asks for a revision (release never resumes the graph).
+    Resumed with {"review_id", "comment"}; the comment enters the conversation once, under a fresh, smaller budget."""
+    decision = interrupt({"report_version": len(state["applied_reviews"]) + 1, "stopped": state["stopped"]})
+    rid, comment = str(decision["review_id"]), str(decision["comment"])
+    if rid in state["applied_reviews"]:
+        raise ValueError(f"review {rid} was already applied")  # the driver never resumes twice; a bug if reached
+    text = REVISION_NOTE + comment
+    last = state["messages"][-1] if state["messages"] else None
+    if isinstance(last, ModelMessage) and last.calls:
+        # The model's last turn (its submit_findings) has had no answer yet: answer it with the reviewer's request.
+        message = ToolResultMessage(tuple(ToolResponse(c.id, c.name, {"status": "revision_requested", "reviewer_comment": text}) for c in last.calls))
+    else:
+        message = UserMessage(text)
+    return {"messages": [message], "applied_reviews": [rid],
+            "trace": [TraceStep(state["turn"], "notice", {"message": "reviewer requested a revision", "review_id": rid})],
+            "stopped": None, "error_code": None, "validated": None, "step": None, "pending": [],
+            "turn_cap": state["turn"] + config.ASSESSMENT_REVISION_TURNS, "tool_cap": state["tool_calls"] + config.ASSESSMENT_REVISION_TOOL_CALLS}
+
+
 # --- routing -----------------------------------------------------------------------------------------
-
-
-def after_limits(state: AgentState) -> str:
-    return END if state["stopped"] else "model"
-
-
-def after_model(state: AgentState) -> str:
-    if state["stopped"]:
-        return END
-    return "tools" if state["step"].calls else "nudge"
 
 
 def after_tools(state: AgentState) -> str:
     return "submission" if loop.submit_calls(state["step"].calls) else "feedback"
 
 
-def after_submission(state: AgentState) -> str:
-    return END if state["stopped"] else "feedback"
+def build(review_step: bool = False) -> StateGraph:
+    """review_step=False: every stop ends the run (POST /agent/assess). True: every stop goes to `review`."""
+    stop = "review" if review_step else END
 
+    def after_limits(state: AgentState) -> str:
+        return stop if state["stopped"] else "model"
 
-def build() -> StateGraph:
+    def after_model(state: AgentState) -> str:
+        if state["stopped"]:
+            return stop
+        return "tools" if state["step"].calls else "nudge"
+
+    def after_submission(state: AgentState) -> str:
+        return stop if state["stopped"] else "feedback"
+
     g = StateGraph(AgentState, context_schema=AgentDeps)
     g.add_node("limits", limits)
     g.add_node("model", model)
@@ -166,16 +199,24 @@ def build() -> StateGraph:
     g.add_node("submission", submission)
     g.add_node("feedback", feedback)
     g.add_edge(START, "limits")
-    g.add_conditional_edges("limits", after_limits, ["model", END])
-    g.add_conditional_edges("model", after_model, ["tools", "nudge", END])
+    g.add_conditional_edges("limits", after_limits, ["model", stop])
+    g.add_conditional_edges("model", after_model, ["tools", "nudge", stop])
     g.add_edge("nudge", "limits")
     g.add_conditional_edges("tools", after_tools, ["submission", "feedback"])
-    g.add_conditional_edges("submission", after_submission, ["feedback", END])
+    g.add_conditional_edges("submission", after_submission, ["feedback", stop])
     g.add_edge("feedback", "limits")
+    if review_step:
+        g.add_node("review", review)
+        g.add_edge("review", "limits")
     return g
 
 
 GRAPH = build().compile()  # no checkpointer: nothing outlives the request
+
+
+def compile_persistent(checkpointer):
+    """The same steps plus the review pause, checkpointed after every node (thread_id = assessment id)."""
+    return build(review_step=True).compile(checkpointer=checkpointer)
 
 
 def recursion_limit(max_turns: int) -> int:
@@ -184,21 +225,29 @@ def recursion_limit(max_turns: int) -> int:
     return NODES_PER_TURN * max_turns + 2
 
 
+def initial_state(question: str, ctx: DocumentContext, max_turns: int, max_tool_calls: int) -> AgentState:
+    return {
+        "messages": [UserMessage(loop.introduction(question, ctx))], "trace": [], "evidence": [], "submit_rejections": [],
+        "refs": {}, "rejected_seen": {}, "step": None, "pending": [], "turn": 0, "tool_calls": 0, "refused": 0,
+        "usage": {"prompt_tokens": 0, "output_tokens": 0, "total_tokens": 0}, "salary_match": None, "validated": None,
+        "stopped": None, "error_code": None, "turn_cap": max_turns, "tool_cap": max_tool_calls, "applied_reviews": [],
+    }
+
+
+def agent_run(final: dict, elapsed_ms: float) -> AgentRun:
+    stopped: StopReason = final["stopped"]
+    return AgentRun("completed" if stopped == "completed" else "incomplete", stopped, final["error_code"], final["validated"],
+                    final["submit_rejections"], final["evidence"], final["trace"], final["salary_match"], final["turn"],
+                    final["tool_calls"], final["refused"], final["usage"], elapsed_ms)
+
+
 async def run(state, llm: ToolCallingClient, registry: Registry, ctx: DocumentContext, question: str, *,
               max_turns: int = config.AGENT_MAX_TURNS, max_tool_calls: int = config.AGENT_MAX_TOOL_CALLS,
               deadline_seconds: float = config.AGENT_DEADLINE_SECONDS) -> AgentRun:
     """Same signature and result as loop.run."""
     started = time.perf_counter()
     deps = AgentDeps(state, llm, registry, ctx, loop.declarations_for(registry, ctx), max_turns, max_tool_calls, deadline_seconds, started)
-    initial: AgentState = {
-        "messages": [UserMessage(loop.introduction(question, ctx))], "trace": [], "evidence": [], "submit_rejections": [],
-        "refs": {}, "rejected_seen": {}, "step": None, "pending": [], "turn": 0, "tool_calls": 0, "refused": 0,
-        "usage": {"prompt_tokens": 0, "output_tokens": 0, "total_tokens": 0}, "salary_match": None, "validated": None,
-        "stopped": None, "error_code": None,
-    }
     with tracing_context(enabled=False):
-        final = await GRAPH.ainvoke(initial, {"recursion_limit": recursion_limit(max_turns), "callbacks": []}, context=deps)
-    stopped: StopReason = final["stopped"]
-    return AgentRun("completed" if stopped == "completed" else "incomplete", stopped, final["error_code"], final["validated"],
-                    final["submit_rejections"], final["evidence"], final["trace"], final["salary_match"], final["turn"],
-                    final["tool_calls"], final["refused"], final["usage"], (time.perf_counter() - started) * 1000)
+        final = await GRAPH.ainvoke(initial_state(question, ctx, max_turns, max_tool_calls),
+                                    {"recursion_limit": recursion_limit(max_turns), "callbacks": []}, context=deps)
+    return agent_run(final, (time.perf_counter() - started) * 1000)

@@ -77,6 +77,12 @@ async def agent_assess(body: AgentAssessRequest, request: Request) -> AgentAsses
     ctx = DocumentContext(body.salary_slip, body.bank_statement, body.days_before, body.days_after,
                           PolicyLookup(source) if source is not None else None)
     r = await request.app.state.agent_runner(request.app.state, llm, Registry(), ctx, body.question.strip())
+    return build_response(r, policy_available=ctx.policy is not None, policy_lookups_used=ctx.policy.calls if ctx.policy else 0,
+                          model=llm.identity.model)
+
+
+def build_response(r: loop.AgentRun, *, policy_available: bool, policy_lookups_used: int, model: str) -> AgentAssessResponse:
+    """The /agent/assess response for one run; also the stored report of a persistent assessment."""
     v = r.validated
     submitted = len(v.findings) + len(v.dropped) if v else 0
     return AgentAssessResponse(
@@ -90,10 +96,10 @@ async def agent_assess(body: AgentAssessRequest, request: Request) -> AgentAsses
         verification=AgentVerificationModel(findings_submitted=submitted, findings_kept=len(v.findings) if v else 0, findings_dropped=len(v.dropped) if v else 0,
                                             open_questions_dropped=v.open_questions_dropped if v else 0,
                                             requirements_kept=sum(1 for f in v.findings if f.kind == "requirement") if v else 0,
-                                            policy_available=ctx.policy is not None, submit_rejections=r.submit_rejections),
+                                            policy_available=policy_available, submit_rejections=r.submit_rejections),
         limits=AgentLimitsModel(max_turns=config.AGENT_MAX_TURNS, turns_used=r.turns_used, max_tool_calls=config.AGENT_MAX_TOOL_CALLS,
                                 tool_calls_used=r.tool_calls_used, tool_calls_refused=r.tool_calls_refused,
-                                max_policy_lookups=config.AGENT_POLICY_MAX_LOOKUPS, policy_lookups_used=ctx.policy.calls if ctx.policy else 0,
+                                max_policy_lookups=config.AGENT_POLICY_MAX_LOOKUPS, policy_lookups_used=policy_lookups_used,
                                 deadline_seconds=config.AGENT_DEADLINE_SECONDS),
-        usage=r.usage, model=llm.identity.model, provenance=AgentProvenanceModel(note=PROVENANCE_NOTE), elapsed_ms=round(r.elapsed_ms, 1), note=DECISION_NOTE,
+        usage=r.usage, model=model, provenance=AgentProvenanceModel(note=PROVENANCE_NOTE), elapsed_ms=round(r.elapsed_ms, 1), note=DECISION_NOTE,
     )
