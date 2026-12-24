@@ -136,3 +136,13 @@ def passage(chunk: PolicyChunk, rank: int) -> dict[str, Any]:
         "text": text,
         "text_truncated": truncated,
     }
+
+
+SOURCE_ERRORS = ("policy_corpus_unavailable", "policy_lookup_busy", "policy_lookup_unavailable")
+
+
+def lookups_in(trace) -> int:
+    """Lookups that counted against the budget (reached the source), from a run's trace: used to rebuild
+    PolicyLookup when a persistent assessment resumes, so a restart cannot reset the budget."""
+    return sum(1 for t in trace if t.kind == "tool" and t.detail.get("tool") == "policy_lookup"
+               and (t.detail.get("status") == "ok" or t.detail.get("error_code") in SOURCE_ERRORS))
