@@ -28,6 +28,7 @@ from app.findoc.api import router as financial_router
 from app.findoc.bank_api import router as bank_statement_router
 from app.findoc.salary_match_api import router as salary_match_router
 from app.agent.api import orchestrator_from_env, router as agent_router, runner_for
+from app.agent.policy import DatabasePolicySource
 from app.findoc.ocr import OCRConfig, load_ocr_if_configured
 from app.inference import InferenceGate
 from app.keyword_index import KeywordIndex, elasticsearch_index, elasticsearch_url
@@ -107,6 +108,8 @@ def create_app(
             db = Database(str(url))
             db.open()  # connects, checks pgvector + schema version
             app.state.db = db
+        # The agent's policy_lookup needs the database; without one the tool is simply not offered.
+        app.state.policy_source = DatabasePolicySource(app.state.db, app.state.embedder, app.state.gate) if app.state.db is not None else None
         try:
             es = elasticsearch_url() if elasticsearch is FROM_ENV else elasticsearch
             if isinstance(es, KeywordIndex):

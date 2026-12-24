@@ -325,6 +325,25 @@ def _search_in_snapshot(
     )
 
 
+def search_documents_by_sha256(
+    conn: psycopg.Connection,
+    query_vector: np.ndarray,
+    fingerprint: str,
+    top_k: int,
+    sha256s: list[str],
+) -> tuple[int, SearchResult]:
+    """Exact cosine search restricted to the stored documents whose PDF sha256 is in `sha256s` (the agent's
+    policy corpus). Resolving the ids and searching run in ONE read-only REPEATABLE READ transaction, so a
+    document deleted meanwhile cannot appear as a missing id. Returns (documents found, result); with no
+    document found the result is empty."""
+    with conn.transaction():
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        ids = [r["id"] for r in conn.execute("SELECT id FROM documents WHERE sha256 = ANY(%s) ORDER BY id", (list(sha256s),)).fetchall()]
+        if not ids:
+            return 0, SearchResult(CorpusCounts(0, 0, 0), [], [])
+        return len(ids), _search_in_snapshot(conn, query_vector, fingerprint, top_k, ids)
+
+
 # --- Keyword retrieval support (Elasticsearch ranks, PostgreSQL hydrates) ------------------------
 
 

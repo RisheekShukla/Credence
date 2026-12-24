@@ -72,7 +72,7 @@
 
     <section id="assessment">
       <h2>3 · Agent assessment</h2>
-      <p class="hint">The agent calls deterministic tools over the extracted documents, then submits findings that the server checks against the tool results. Up to 6 LLM calls.</p>
+      <p class="hint">The agent calls deterministic tools over the extracted documents and can look up the fictional lending policy, then submits findings that the server checks against the tool results. Policy requirements are kept apart from applicant findings and never compared with them. Up to 6 LLM calls.</p>
       <article class="card">
         <label class="block">Question
           <textarea id="question" rows="2" maxlength="500">Does the declared salary reach this account?</textarea>
@@ -87,7 +87,7 @@
 
     <section id="evidence">
       <h2>4 · Evidence</h2>
-      <p class="hint">Every successful tool result the agent received, with its evidence id. Findings cite these ids.</p>
+      <p class="hint">Every successful tool result the agent received, with its evidence id: T for the applicant's documents, P for lending-policy passages. Findings cite these ids.</p>
       <article class="card">
         <div id="evidence-view" class="evidence-view"><p class="empty">Run an assessment to see its evidence.</p></div>
       </article>

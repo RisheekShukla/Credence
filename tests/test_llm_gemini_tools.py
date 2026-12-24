@@ -94,6 +94,6 @@ def test_submit_findings_enums_reach_gemini_unchanged() -> None:
                                max_output_tokens=2048)
     fd = models.calls[0]["config"].tools[0].function_declarations[0]
     item = fd.parameters_json_schema["properties"]["findings"]["items"]
-    assert item["properties"]["topic"]["enum"] == ["salary_credit", "cashflow", "transactions", "data_gap"]
-    assert item["properties"]["kind"]["enum"] == ["fact", "conclusion"]
+    assert item["properties"]["topic"]["enum"] == ["salary_credit", "cashflow", "transactions", "data_gap", "policy"]
+    assert item["properties"]["kind"]["enum"] == ["fact", "conclusion", "requirement"]
     assert "kind" in item["required"] and "values" not in item["required"]

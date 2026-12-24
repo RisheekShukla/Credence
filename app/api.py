@@ -630,6 +630,16 @@ _SEARCH_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
 }
 
 
+def query_vector(model: EmbeddingModel, gate: InferenceGate, query: str) -> tuple[np.ndarray, int]:
+    """Blocking (call from a worker thread): embed one query through the inference gate and check the vector.
+    Shared by POST /retrieval/search and the agent's policy_lookup tool, so both search with the same vector."""
+    embedded = gate.run(lambda: model.embed_query(query))
+    vector = embedded.vectors[0]
+    if vector.shape != (model.identity.dimension,) or not np.isfinite(vector).all():
+        raise EmbeddingOutputError(f"bad query vector shape {vector.shape}")
+    return vector, embedded.token_counts[0]
+
+
 @router.post("/retrieval/search", response_model=SearchResponse, responses=_SEARCH_ERROR_RESPONSES)
 async def retrieval_search(request: Request, body: SearchRequest) -> SearchResponse:
     """Embed the query (same model, instruction and gate as /embeddings/query),
@@ -638,10 +648,7 @@ async def retrieval_search(request: Request, body: SearchRequest) -> SearchRespo
     db, model, gate = _database(request), _embedder(request), _gate(request)
 
     # 1. Inference, with no database connection held.
-    embedded = await run_in_threadpool(gate.run, lambda: model.embed_query(body.query))
-    vector = embedded.vectors[0]
-    if vector.shape != (model.identity.dimension,) or not np.isfinite(vector).all():
-        raise EmbeddingOutputError(f"bad query vector shape {vector.shape}")
+    vector, token_count = await run_in_threadpool(query_vector, model, gate, body.query)
 
     # 2. One short read-only transaction: id check, corpus counts, ranked search.
     def read():
@@ -655,7 +662,7 @@ async def retrieval_search(request: Request, body: SearchRequest) -> SearchRespo
 
     return SearchResponse(
         query=body.query,
-        query_token_count=embedded.token_counts[0],
+        query_token_count=token_count,
         model=_model_summary(model),
         top_k=body.top_k,
         document_ids=body.document_ids,
