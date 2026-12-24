@@ -32,18 +32,25 @@ class AgentAssessRequest(BaseModel):
 class FindingModel(BaseModel):
     id: str
     claim: str = Field(description="Written by the model; checked, never rewritten.")
-    topic: Literal["salary_credit", "cashflow", "transactions", "data_gap"]
-    evidence: list[str] = Field(description="Evidence ids (see `evidence`) the claim cites; all exist.")
-    salary_outcome: str | None = Field(description="Conclusions: copied by the server from the cited salary_credit_match result, never from the model. Facts: null.")
-    kind: Literal["fact", "conclusion"]
+    topic: Literal["salary_credit", "cashflow", "transactions", "data_gap", "policy"]
+    evidence: list[str] = Field(description="Evidence ids (see `evidence`) the claim cites; all exist. T = applicant tools, P = policy passages.")
+    salary_outcome: str | None = Field(description="Conclusions: copied by the server from the cited salary_credit_match result, never from the model. Facts and requirements: null.")
+    kind: Literal["fact", "conclusion", "requirement"] = Field(
+        description="fact / conclusion: about the applicant's documents (T evidence only). requirement: what the lending policy says (P evidence only).")
     values: list[dict[str, Any]] = Field(description="{evidence, field, value} for every amount and date in the claim; value resolved by the server.")
+    quote: str | None = Field(None, description="Requirements: the policy words the claim relies on, as submitted by the model.")
+    quote_check: Literal["found_in_source"] | None = Field(None, description="Requirements: the quote occurs (normalized) in `source`.")
+    interpretation: Literal["not_verified"] | None = Field(
+        None, description="Requirements: a quote that exists does not prove the claim reads it correctly, or that the passage applies; the reviewer compares claim and quote.")
+    source: dict[str, Any] | None = Field(None, description="Requirements: the cited passage containing the quote (evidence id, document, section, pages, chunk).")
 
 
 class DroppedFindingModel(BaseModel):
     claim: str
     evidence: list[str]
     reason: Literal["unknown_evidence", "salary_outcome_mismatch", "salary_outcome_without_evidence", "outcome_in_fact", "unknown_field",
-                    "unsupported_value", "overstated_certainty", "decision_language"]
+                    "unsupported_value", "overstated_certainty", "decision_language", "policy_comparison", "policy_in_applicant_finding",
+                    "mixed_evidence", "quote_missing", "quote_not_in_source", "unsupported_policy_value"]
 
 
 class EvidenceModel(BaseModel):
@@ -65,6 +72,8 @@ class AgentLimitsModel(BaseModel):
     max_tool_calls: int
     tool_calls_used: int
     tool_calls_refused: int
+    max_policy_lookups: int
+    policy_lookups_used: int
     deadline_seconds: float
     deadline_soft: Literal[True] = True
 
@@ -74,6 +83,8 @@ class AgentVerificationModel(BaseModel):
     findings_kept: int
     findings_dropped: int
     open_questions_dropped: int
+    requirements_kept: int = Field(description="Kept findings of kind requirement (policy text, quote found; interpretation not verified).")
+    policy_available: bool = Field(description="Whether policy_lookup was offered in this request.")
     submit_rejections: list[str] = Field(description="submit_findings calls refused before validation (shape, not alone in its turn).")
 
 

@@ -112,8 +112,8 @@ async def nudge(state: AgentState) -> dict:
 
 async def tools(state: AgentState, runtime: Runtime[AgentDeps]) -> dict:
     deps = runtime.context
-    data = loop.execute_data_calls(state["step"].calls, deps.registry, deps.ctx, turn=state["turn"], tool_calls=state["tool_calls"],
-                                   max_tool_calls=deps.max_tool_calls, evidence_so_far=len(state["evidence"]))
+    data = await loop.execute_data_calls(state["step"].calls, deps.registry, deps.ctx, turn=state["turn"], tool_calls=state["tool_calls"],
+                                         max_tool_calls=deps.max_tool_calls, prior=state["evidence"])
     return {"evidence": data.evidence, "refs": {**state["refs"], **data.refs}, "trace": data.trace, "tool_calls": data.tool_calls,
             "refused": state["refused"] + data.refused, "salary_match": data.salary_match or state["salary_match"], "pending": data.responses}
 

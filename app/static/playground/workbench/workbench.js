@@ -9,6 +9,11 @@
  *
  * The extraction responses are sent back to the server exactly as received. Everything shown
  * comes from those responses; API data is rendered through textContent only, never as HTML.
+ *
+ * Agent findings are shown in two panels that never mix: applicant findings (facts and conclusions,
+ * T evidence from the financial tools) and policy requirements (P evidence from policy_lookup). A
+ * requirement's quote was found in its passage by the server; whether the claim reads the quote
+ * correctly is NOT checked, so the claim and the quote are shown next to each other for the reviewer.
  */
 (() => {
   "use strict";
@@ -426,26 +431,32 @@
       ["error", a.error_code ? pill(a.error_code, "bad") : undefined],
       ["turns", `${l.turns_used} / ${l.max_turns}`],
       ["tool calls", `${l.tool_calls_used} / ${l.max_tool_calls}${l.tool_calls_refused ? ` (${l.tool_calls_refused} refused)` : ""}`],
+      ["policy lookups", v.policy_available ? `${fmt(l.policy_lookups_used)} / ${fmt(l.max_policy_lookups)}` : pill("not available", "warn")],
       ["tokens", `${fmt(u.prompt_tokens)} + ${fmt(u.output_tokens)}`],
       ["model", a.model],
       ["server", ms(a.elapsed_ms)],
       ["round trip", `${took} ms`],
     ]));
 
-    add(box, heading(`Findings kept (${(a.findings || []).length} of ${fmt(v.findings_submitted)} submitted)`));
+    const findings = a.findings || [];
+    const applicant = findings.filter((f) => f.kind !== "requirement");
+    const policy = findings.filter((f) => f.kind === "requirement");
+    add(box, heading(`Findings kept (${findings.length} of ${fmt(v.findings_submitted)} submitted)`));
+    const split = el("div", "split");
+    const left = el("div", "panel");
+    add(left, el("h5", null, `Applicant findings (${applicant.length})`), el("p", "panel-hint", "What the submitted documents show. Cites financial tool results (T)."));
     const kept = el("div", "findings");
-    for (const f of a.findings || []) {
-      const card = el("div", "finding");
-      const meta = el("div", "meta");
-      add(meta, el("span", "ref", f.id), pill(f.kind, "info"), pill(f.topic), f.salary_outcome ? pill(f.salary_outcome) : null);
-      add(card, meta, el("p", "claim", f.claim));
-      if (f.values && f.values.length) add(card, list(f.values.map((x) => `${x.evidence} · ${x.field} = ${typeof x.value === "string" ? x.value : JSON.stringify(x.value)}`)));
-      if (card.lastChild.tagName === "UL") card.lastChild.className = "values";
-      add(card, evidenceChips(f.evidence));
-      kept.appendChild(card);
-    }
-    if (!kept.childNodes.length) kept.appendChild(el("p", "empty", "No findings kept."));
-    add(box, kept);
+    for (const f of applicant) kept.appendChild(applicantCard(f));
+    if (!kept.childNodes.length) kept.appendChild(el("p", "empty", "No applicant findings kept."));
+    add(left, kept);
+    const right = el("div", "panel policy");
+    add(right, el("h5", null, `Policy requirements (${policy.length})`),
+      el("p", "panel-hint", "What the lending policy says. Cites policy passages (P). Not compared with the applicant: that is the reviewer's judgement."));
+    const reqs = el("div", "findings");
+    for (const f of policy) reqs.appendChild(requirementCard(f));
+    if (!reqs.childNodes.length) reqs.appendChild(el("p", "empty", v.policy_available ? "No policy requirements kept." : "Policy lookup is not available on this server (no database)."));
+    add(right, reqs);
+    add(box, add(split, left, right));
 
     if (a.dropped_findings && a.dropped_findings.length) {
       add(box, heading(`Dropped by the server's checks (${a.dropped_findings.length})`));
@@ -470,23 +481,103 @@
     return box;
   }
 
+  function applicantCard(f) {
+    const card = el("div", "finding");
+    const meta = el("div", "meta");
+    add(meta, el("span", "ref", f.id), pill(f.kind, "info"), pill(f.topic), f.salary_outcome ? pill(f.salary_outcome) : null);
+    add(card, meta, el("p", "claim", f.claim));
+    if (f.values && f.values.length) {
+      const vals = list(f.values.map((x) => `${x.evidence} · ${x.field} = ${typeof x.value === "string" ? x.value : JSON.stringify(x.value)}`));
+      vals.className = "values";
+      add(card, vals);
+    }
+    return add(card, evidenceChips(f.evidence));
+  }
+
+  function sourceLabel(src) {
+    if (!src) return "—";
+    const pages = src.pages ? (src.pages.start === src.pages.end ? `p. ${src.pages.start}` : `pp. ${src.pages.start}–${src.pages.end}`) : null;
+    return [src.document && src.document.filename, src.section, pages].filter(Boolean).join(" · ");
+  }
+
+  function requirementCard(f) {
+    const card = el("div", "finding requirement");
+    const meta = el("div", "meta");
+    add(meta, el("span", "ref", f.id), pill("requirement", "info"),
+      pill(f.quote_check === "found_in_source" ? "quote found in source" : fmt(f.quote_check), f.quote_check === "found_in_source" ? "good" : "bad"),
+      pill(f.interpretation === "not_verified" ? "interpretation not verified" : fmt(f.interpretation), "warn"));
+    const compare = el("div", "compare");
+    add(compare, el("span", "label", "Claim (model)"), el("p", "claim", f.claim),
+      el("span", "label", "Quote (policy text)"), el("blockquote", "quote", f.quote));
+    add(card, meta, compare);
+    const src = el("p", "source-line");
+    add(src, document.createTextNode("Source "), evidenceChips(f.evidence), el("span", "source-text", sourceLabel(f.source)));
+    add(card, src, el("p", "panel-hint", "The server found the quote in the passage. It did not check that the claim reads it correctly or that it applies here: compare the two."));
+    return card;
+  }
+
+  // Highlight each quote inside the passage text with <mark> elements built from text nodes (never HTML).
+  // Matching is case- and whitespace-insensitive, like the server's check.
+  function highlighted(text, quotes) {
+    const p = el("p", "passage");
+    const ranges = [];
+    for (const q of quotes) {
+      const words = String(q).trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+      if (!words.length) continue;
+      const m = new RegExp(words.join("\\s+"), "i").exec(text);
+      if (m) ranges.push([m.index, m.index + m[0].length]);
+    }
+    ranges.sort((x, y) => x[0] - y[0]);
+    let at = 0;
+    for (const [start, end] of ranges) {
+      if (start < at) continue;
+      p.appendChild(document.createTextNode(text.slice(at, start)));
+      p.appendChild(el("mark", "quote-hl", text.slice(start, end)));
+      at = end;
+    }
+    p.appendChild(document.createTextNode(text.slice(at)));
+    return p;
+  }
+
+  function evidenceButton(e) {
+    const b = el("button", e.id === state.evidenceId ? "active" : null);
+    b.type = "button";
+    const r = e.result || {};
+    const label = e.tool === "policy_lookup" ? `${fmt(r.section)} · score ${fmt(r.score)}` : (Object.keys(e.args || {}).length ? JSON.stringify(e.args) : "no arguments");
+    add(b, el("span", "id", e.id), document.createTextNode(e.tool), el("span", "source-text", label));
+    b.addEventListener("click", () => { state.evidenceId = e.id; renderEvidence(); });
+    return b;
+  }
+
   function renderEvidence() {
     const view = clear($("#evidence-view"));
     const ev = state.agent ? state.agent.evidence || [] : [];
     if (!ev.length) { view.appendChild(el("p", "empty", state.agent ? "The assessment produced no evidence." : "Run an assessment to see its evidence.")); return; }
     const listBox = el("div", "evidence-list");
-    for (const e of ev) {
-      const b = el("button", e.id === state.evidenceId ? "active" : null);
-      b.type = "button";
-      add(b, el("span", "id", e.id), document.createTextNode(e.tool), el("span", "source-text", Object.keys(e.args || {}).length ? JSON.stringify(e.args) : "no arguments"));
-      b.addEventListener("click", () => { state.evidenceId = e.id; renderEvidence(); });
-      listBox.appendChild(b);
+    const groups = [["Applicant evidence (T)", ev.filter((e) => e.tool !== "policy_lookup")], ["Policy evidence (P)", ev.filter((e) => e.tool === "policy_lookup")]];
+    for (const [label, items] of groups) {
+      if (!items.length) continue;
+      listBox.appendChild(el("div", "group-label", label));
+      for (const e of items) listBox.appendChild(evidenceButton(e));
     }
     const sel = ev.find((e) => e.id === state.evidenceId) || ev[0];
-    const citing = (state.agent.findings || []).filter((f) => (f.evidence || []).includes(sel.id)).map((f) => f.id);
+    const citingFindings = (state.agent.findings || []).filter((f) => (f.evidence || []).includes(sel.id));
+    const citing = citingFindings.map((f) => f.id);
     const detail = el("div", "evidence-detail");
-    add(detail, kv([["evidence", sel.id], ["tool", sel.tool], ["arguments", JSON.stringify(sel.args || {})], ["cited by", citing.length ? citing.join(", ") : "no kept finding"]]));
-    add(detail, heading("Tool result (as given to the model)"), el("pre", "json", JSON.stringify(sel.result, null, 2)));
+    if (sel.tool === "policy_lookup") {
+      const r = sel.result || {};
+      const pages = r.pages ? (r.pages.start === r.pages.end ? String(r.pages.start) : `${r.pages.start}–${r.pages.end}`) : null;
+      add(detail, kv([["evidence", sel.id], ["document", r.document && r.document.filename], ["section", r.section], ["pages", pages],
+        ["score", `${fmt(r.score)} (cosine similarity, uncalibrated)`], ["query", sel.args && sel.args.query], ["chunk", `#${fmt(r.chunk_index)} · ${fmt(r.chunk_id)}`],
+        ["cited by", citing.length ? citing.join(", ") : "no kept finding"]]));
+      const quotes = citingFindings.filter((f) => f.kind === "requirement" && f.source && f.source.evidence === sel.id).map((f) => f.quote);
+      add(detail, heading(quotes.length ? "Passage (quoted words highlighted)" : "Passage (as given to the model)"), highlighted(r.text || "", quotes));
+      if (r.text_truncated) add(detail, note("The passage was cut for the model; quotes are checked against the text shown here."));
+      add(detail, raw(sel.result, "Raw tool result"));
+    } else {
+      add(detail, kv([["evidence", sel.id], ["tool", sel.tool], ["arguments", JSON.stringify(sel.args || {})], ["cited by", citing.length ? citing.join(", ") : "no kept finding"]]));
+      add(detail, heading("Tool result (as given to the model)"), el("pre", "json", JSON.stringify(sel.result, null, 2)));
+    }
     add(view, listBox, detail);
   }
 
@@ -507,7 +598,10 @@
       const span = el("span");
       add(span, document.createTextNode(`${fmt(d.tool)} `), pill(d.status));
       if (d.evidence_id) add(span, document.createTextNode(" → "), evidenceChips([d.evidence_id]));
+      if (d.evidence_ids && d.evidence_ids.length) add(span, document.createTextNode(" → "), evidenceChips(d.evidence_ids));
       const extra = [];
+      if (d.passages && d.passages.length) extra.push(d.passages.map((p) => `${p.evidence_id} ${fmt(p.section)} (${fmt(p.score)})`).join(", "));
+      if (d.corpus) extra.push(`${fmt(d.corpus.policy_documents_found)}/${fmt(d.corpus.policy_documents_expected)} policy documents`);
       if (d.error_code) extra.push(d.error_code);
       if (d.args && Object.keys(d.args).length) extra.push(`args ${JSON.stringify(d.args)}`);
       if (d.result_chars !== undefined && d.result_chars !== null) extra.push(`${d.result_chars} chars`);

@@ -1,5 +1,6 @@
 """Service limits and tuning constants."""
 
+from pathlib import Path
 from typing import Final
 
 MAX_UPLOAD_BYTES: Final[int] = 10 * 1024 * 1024  # 10 MB of PDF content
@@ -423,6 +424,22 @@ AGENT_MAX_FINDINGS: Final[int] = 10
 # (the first repeat is answered with a warning). Turn and tool budgets are unchanged.
 AGENT_MAX_IDENTICAL_REJECTIONS: Final[int] = 3
 AGENT_QUESTION_MAX_CHARS: Final[int] = 500
+# policy_lookup (agent + RAG): semantic retrieval over the committed fictional policy corpus only, no generation.
+AGENT_POLICY_CORPUS_DIR: Final[Path] = Path(__file__).resolve().parent.parent / "data" / "synthetic" / "corpus" / "pdf"
+"""The tool searches only the stored documents whose PDF sha256 equals one of these files (never other uploads)."""
+AGENT_POLICY_EXPECTED_DOCUMENTS: Final[int] = 8
+AGENT_POLICY_TOP_K_DEFAULT: Final[int] = 3
+AGENT_POLICY_TOP_K_MAX: Final[int] = 5
+AGENT_POLICY_MAX_LOOKUPS: Final[int] = 3
+"""policy_lookup calls per request, counted inside AGENT_MAX_TOOL_CALLS."""
+AGENT_POLICY_QUERY_MIN_CHARS: Final[int] = 3
+AGENT_POLICY_QUERY_MAX_CHARS: Final[int] = 200
+AGENT_POLICY_CHUNK_MAX_CHARS: Final[int] = 1500
+"""Chunk text shown to the model is cut here (marked text_truncated); quotes are checked against the text shown."""
+AGENT_POLICY_RESULT_MAX_CHARS: Final[int] = 10000
+"""policy_lookup's own result limit (five passages do not fit the 8000 of the financial tools)."""
+AGENT_POLICY_QUOTE_MIN_CHARS: Final[int] = 20
+AGENT_POLICY_QUOTE_MAX_CHARS: Final[int] = 300
 # Which orchestrator sequences the agent's turns (Phase 18). Both run the same step functions
 # (app/agent/loop.py) and are held to identical results by tests/test_agent_parity.py.
 AGENT_ORCHESTRATOR_ENV: Final[str] = "AGENT_ORCHESTRATOR"

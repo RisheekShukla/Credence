@@ -11,6 +11,23 @@ two kinds:
   conclusion  states the deterministic salary_credit_match outcome. It must cite that
               result and repeat its outcome exactly (this is how a provisional or
               ambiguous result cannot be upgraded).
+  requirement states what the lending policy says (agent + RAG). It cites ONLY policy
+              passages (P1, P2 … from policy_lookup), carries topic "policy", no salary
+              outcome and no field values, and a `quote` copied from one cited passage.
+
+POLICY AND APPLICANT STAY APART. Facts and conclusions describe the applicant's documents and
+never cite a policy passage or carry a quote; requirements describe the policy and never cite
+an applicant tool. No finding of any kind compares the applicant with the policy ("meets",
+"satisfies", "qualifies", "complies", "sufficient"): that judgement is the reviewer's.
+
+A REQUIREMENT IS CHECKED, NOT UNDERSTOOD. The server checks that the quote occurs (normalized:
+whitespace, case) in a cited passage, that every number in the claim occurs in the quote or in
+the cited passages' headings, and that decision, certainty or comparison words in the claim are
+words of the quote itself (policy text may say "eligible" or "verified"; the model may not add
+them). A kept requirement says `quote_check: "found_in_source"` and `interpretation:
+"not_verified"`: a quote that exists does not prove the claim reads it correctly (a negation or
+condition can be lost, the passage may not apply, another section may change it). The reviewer
+compares claim and quote; the response shows both.
 
 Every amount (digits with two decimals, e.g. 85,000.00) and ISO date in a claim must be
 the value of a field the finding names in `values` ({evidence: "T1", field:
@@ -34,6 +51,14 @@ Validation never rewrites a finding; it keeps it or drops it with a reason:
                                verified: inputs are caller-submitted, identity is not checked);
                                negated forms ("not verified") are allowed
   decision_language            "approve", "reject", "eligible", "creditworthy" … (the system never decides)
+  policy_comparison            "meets", "satisfies", "qualifies", "complies", "sufficient" … (any kind)
+  policy_in_applicant_finding  a fact or conclusion citing a policy passage, carrying a quote or topic "policy"
+  mixed_evidence               a requirement citing non-policy evidence, naming values, carrying a salary
+                               outcome, or with a topic other than "policy"
+  quote_missing                a requirement without a quote of at least AGENT_POLICY_QUOTE_MIN_CHARS characters
+  quote_not_in_source          the quote does not occur in any cited passage
+  unsupported_policy_value     a number in a requirement's claim that is neither in the quote nor in the
+                               cited passages' headings
 
 Open questions (what the reviewer should still check) are dropped only for decision
 language: asking the reviewer to "confirm" or "verify" something is their purpose.
@@ -50,12 +75,14 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import config
+from app.answer_eval import numbers_in, normalize_text
 
 SUBMIT_TOOL = "submit_findings"
 SALARY_TOOL = "salary_credit_match"
+POLICY_TOOL = "policy_lookup"
 SALARY_OUTCOMES = ("matched", "matched_with_discrepancy", "provisional_match", "ambiguous", "not_found", "inconclusive", "not_checkable")
-TOPICS = ("salary_credit", "cashflow", "transactions", "data_gap")
-KINDS = ("fact", "conclusion")
+TOPICS = ("salary_credit", "cashflow", "transactions", "data_gap", "policy")
+KINDS = ("fact", "conclusion", "requirement")
 MAX_VALUES = 6
 ENUM_FIELDS = {"topic": TOPICS, "kind": KINDS, "salary_outcome": SALARY_OUTCOMES + ("not_applicable",)}
 """Fields whose allowed values a rejection message lists explicitly."""
@@ -64,6 +91,8 @@ _NEGATED = re.compile(r"\b(?:not|never|cannot be|can ?not be|could not be|is not
                       r"(?:verified|confirmed|proven)\b", re.IGNORECASE)
 _CERTAINTY = re.compile(r"\b(?:verif(?:y|ies|ied|ication)|confirm(?:s|ed|ation)?|prov(?:e|es|ed|en)|guarantee[sd]?|conclusive(?:ly)?|definitely|certainly|undoubtedly)\b",
                         re.IGNORECASE)
+_COMPARISON = re.compile(r"\b(?:meets?|meeting|satisf(?:y|ies|ied|ying)|qualif(?:y|ies|ied|ying)|compl(?:y|ies|ied|ying|iant|iance)|non-compliant|"
+                         r"(?:in)?sufficient(?:ly)?|in line with (?:the )?policy|within (?:the )?policy)\b", re.IGNORECASE)
 _DECISION = re.compile(r"\b(?:approv(?:e|es|ed|al)|reject(?:s|ed|ion)?|declin(?:e|es|ed)|eligib(?:le|ility)|ineligible|creditworth(?:y|iness)|sanction(?:s|ed)?|"
                        r"recommend(?:s|ed)? (?:the )?loan)\b", re.IGNORECASE)
 
@@ -118,12 +147,13 @@ class ValueRef(BaseModel):
 
 class FindingIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["fact", "conclusion"]
+    kind: Literal["fact", "conclusion", "requirement"]
     claim: str = Field(min_length=1, max_length=400)
-    topic: Literal["salary_credit", "cashflow", "transactions", "data_gap"]
+    topic: Literal["salary_credit", "cashflow", "transactions", "data_gap", "policy"]
     evidence: list[str] = Field(min_length=1, max_length=5)
     salary_outcome: Literal["matched", "matched_with_discrepancy", "provisional_match", "ambiguous", "not_found", "inconclusive", "not_checkable", "not_applicable"]
     values: list[ValueRef] = Field(default_factory=list, max_length=MAX_VALUES)
+    quote: str | None = Field(None, max_length=config.AGENT_POLICY_QUOTE_MAX_CHARS)
 
 
 class SubmitArgs(BaseModel):
@@ -141,7 +171,8 @@ SUBMIT_PARAMETERS: dict[str, Any] = {
                 "type": "object",
                 "properties": {
                     "kind": {"type": "string", "enum": list(KINDS),
-                             "description": "fact: restates values from tool results, no outcome. conclusion: states the salary_credit_match outcome."},
+                             "description": "fact: restates values from tool results, no outcome. conclusion: states the salary_credit_match outcome. "
+                                            "requirement: states what a policy passage (P id) requires, with a verbatim quote."},
                     "claim": {"type": "string", "maxLength": 400, "description": "One sentence, using only values from the cited tool results."},
                     "topic": {"type": "string", "enum": list(TOPICS), "description": "One of: " + ", ".join(TOPICS) + "."},
                     "evidence": {"type": "array", "minItems": 1, "maxItems": 5, "items": {"type": "string"},
@@ -154,6 +185,8 @@ SUBMIT_PARAMETERS: dict[str, Any] = {
                                          "properties": {"evidence": {"type": "string", "description": "evidence_id of a cited result"},
                                                         "field": {"type": "string", "description": "dotted path in that result, e.g. slip.net_salary or months.0.credits_total"}},
                                          "required": ["evidence", "field"]}},
+                    "quote": {"type": "string", "maxLength": config.AGENT_POLICY_QUOTE_MAX_CHARS,
+                              "description": "requirement only: words copied exactly from one cited policy passage."},
                 },
                 "required": ["kind", "claim", "topic", "evidence", "salary_outcome"],
             },
@@ -165,7 +198,8 @@ SUBMIT_PARAMETERS: dict[str, Any] = {
 }
 SUBMIT_DESCRIPTION = ("Finish: submit your findings for the human reviewer. Call it alone, once, after the data tools. Every finding cites "
                       "evidence ids from tool results. A fact restates values (salary_outcome not_applicable); a conclusion states the "
-                      "salary_credit_match outcome exactly. Name the field of every amount and date in values.")
+                      "salary_credit_match outcome exactly. Name the field of every amount and date in values. A requirement states what "
+                      "a policy passage says, cites only P ids and quotes the passage exactly. Never compare the applicant with the policy.")
 
 
 @dataclass
@@ -186,6 +220,14 @@ class Finding:
     kind: str = "fact"
     values: list[dict[str, Any]] = field(default_factory=list)
     """{evidence, field, value}: the value resolved by the server, not taken from the model."""
+    quote: str | None = None
+    """Requirements: the model's quote, as submitted (found in `source`)."""
+    quote_check: str | None = None
+    """Requirements: "found_in_source" (always, for a kept one). Others: None."""
+    interpretation: str | None = None
+    """Requirements: "not_verified": the quote exists; whether the claim reads it correctly is the reviewer's check."""
+    source: dict[str, Any] | None = None
+    """Requirements: the cited passage that contains the quote: evidence id, document, section, pages, chunk."""
 
 
 @dataclass
@@ -211,6 +253,37 @@ def language_problem(text: str) -> str | None:
     return None
 
 
+def _words_not_in(pattern: re.Pattern[str], claim: str, quote: str) -> bool:
+    """True when the claim uses a word of `pattern` that the quote does not contain (policy words are allowed, added ones are not)."""
+    q = normalize_text(quote)
+    return any(m.group(0).casefold() not in q for m in pattern.finditer(claim))
+
+
+def requirement_problem(f: "FindingIn", evidence: dict[str, EvidenceRef]) -> tuple[str | None, dict[str, Any] | None]:
+    """(drop reason or None, the cited passage containing the quote)."""
+    if any(evidence[e].tool != POLICY_TOOL for e in f.evidence) or f.values or f.salary_outcome != "not_applicable" or f.topic != "policy":
+        return "mixed_evidence", None
+    quote = (f.quote or "").strip()
+    if len(quote) < config.AGENT_POLICY_QUOTE_MIN_CHARS:
+        return "quote_missing", None
+    cited = [(e, evidence[e].result) for e in f.evidence]
+    source = next(((e, r) for e, r in cited if normalize_text(quote) in normalize_text(r.get("text", ""))), None)
+    if source is None:
+        return "quote_not_in_source", None
+    allowed = numbers_in(quote).union(*(numbers_in(" ".join(r.get("headings") or [])) for _, r in cited))
+    if not numbers_in(f.claim) <= allowed:
+        return "unsupported_policy_value", None
+    if _words_not_in(_DECISION, f.claim, quote):
+        return "decision_language", None
+    if _words_not_in(_CERTAINTY, _NEGATED.sub(" ", f.claim), quote):
+        return "overstated_certainty", None
+    if _words_not_in(_COMPARISON, f.claim, quote):
+        return "policy_comparison", None
+    eid, r = source
+    return None, {"evidence": eid, "document": r.get("document"), "section": r.get("section"), "pages": r.get("pages"),
+                  "chunk_id": r.get("chunk_id"), "chunk_index": r.get("chunk_index")}
+
+
 def validate(args: SubmitArgs, evidence: dict[str, EvidenceRef]) -> Validated:
     out = Validated()
     for f in args.findings:
@@ -219,6 +292,17 @@ def validate(args: SubmitArgs, evidence: dict[str, EvidenceRef]) -> Validated:
 
         if any(e not in evidence for e in f.evidence) or any(v.evidence not in f.evidence for v in f.values):
             drop("unknown_evidence")
+            continue
+        if f.kind == "requirement":
+            problem, source = requirement_problem(f, evidence)
+            if problem is not None:
+                drop(problem)
+                continue
+            out.findings.append(Finding(f"F{len(out.findings) + 1}", f.claim, f.topic, list(f.evidence), None, f.kind, [],
+                                        f.quote.strip(), "found_in_source", "not_verified", source))
+            continue
+        if any(evidence[e].tool == POLICY_TOOL for e in f.evidence) or f.quote is not None or f.topic == "policy":
+            drop("policy_in_applicant_finding")
             continue
         salary = [evidence[e].salary_outcome for e in f.evidence if evidence[e].tool == SALARY_TOOL]
         if f.kind == "conclusion":
@@ -237,6 +321,9 @@ def validate(args: SubmitArgs, evidence: dict[str, EvidenceRef]) -> Validated:
             continue
         if (problem := language_problem(f.claim)) is not None:
             drop(problem)
+            continue
+        if _COMPARISON.search(f.claim):
+            drop("policy_comparison")
             continue
         out.findings.append(Finding(f"F{len(out.findings) + 1}", f.claim, f.topic, list(f.evidence),
                                     salary[-1] if f.kind == "conclusion" else None, f.kind,

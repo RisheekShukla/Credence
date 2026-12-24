@@ -112,3 +112,21 @@ details.raw pre.json { margin-top: 8px; }
 
 footer { text-align: center; color: var(--muted); font-size: 12px; padding: 24px; }
 @media (max-width: 760px) { .evidence-view { grid-template-columns: 1fr; } .topbar { flex-direction: column; align-items: flex-start; } }
+
+/* Agent + policy: applicant findings and policy requirements side by side, never mixed. */
+.split { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 14px; align-items: start; }
+.panel { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: #fbfcfd; min-width: 0; }
+.panel.policy { background: #fbfaff; border-color: #dcd6f5; }
+.panel h5 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
+.panel-hint { margin: 0 0 10px; color: var(--muted); font-size: 12px; }
+.finding .panel-hint { margin: 6px 0 0; }
+.finding.requirement { border-left-color: #6f55d6; }
+.compare { display: grid; gap: 2px; margin-bottom: 6px; }
+.compare .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
+.compare .claim { margin: 0; }
+blockquote.quote { margin: 0; padding: 6px 10px; border-left: 3px solid #b9adef; background: #f4f1fe; font-style: italic; border-radius: 0 6px 6px 0; }
+.source-line { margin: 4px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.evidence-list .group-label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin-top: 6px; }
+.evidence-list .group-label:first-child { margin-top: 0; }
+p.passage { white-space: pre-wrap; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0 0 8px; }
+mark.quote-hl { background: #fff1a8; color: inherit; padding: 0 1px; border-radius: 2px; }
