@@ -3,7 +3,11 @@
 Documents are the REAL extraction results of the committed synthetic PDFs
 (tests/salary_match_fixtures.py). The fake model's turns are scripted; where a
 turn depends on what the loop sent back, it is a callable that reads the tool
-results, the way a real model would."""
+results, the way a real model would.
+
+Every test that runs the loop runs twice: once per orchestrator (manual loop and
+LangGraph graph), through the `orchestrator` fixture. Direct result-by-result
+comparison of the two is in tests/test_agent_parity.py."""
 
 import copy
 import typing
@@ -14,6 +18,7 @@ from fastapi.testclient import TestClient
 from app import config
 from app.agent import findings as fnd
 from app.agent import loop
+from app.agent.api import runner_for
 from app.agent.tools import TOOLS, DocumentContext, Registry
 from app.llm import LLMProviderError, ModelMessage, ToolCall, ToolResultMessage, UserMessage
 from app.main import create_app
@@ -24,9 +29,15 @@ from tests.fake_reranker import fake_reranker
 from tests.salary_match_fixtures import extract_slip, extract_statement
 
 
-def make_app(llm=None):
+def make_app(llm=None, orchestrator="manual"):
     return create_app(model_loader=lambda: fake_model(max_tokens=512)[0], database=None, elasticsearch=None,
-                      reranker_loader=lambda: fake_reranker()[0], llm_loader=(lambda: llm), ocr_loader=lambda: None)
+                      reranker_loader=lambda: fake_reranker()[0], llm_loader=(lambda: llm), ocr_loader=lambda: None,
+                      agent_orchestrator=lambda: orchestrator)
+
+
+@pytest.fixture(params=config.AGENT_ORCHESTRATORS)
+def orchestrator(request):
+    return request.param
 
 
 @pytest.fixture(scope="module")
@@ -37,9 +48,10 @@ def docs():
 
 
 @pytest.fixture
-def agent():
+def agent(orchestrator):
     llm = FakeLLM()
-    with TestClient(make_app(llm), client=LOOPBACK_CLIENT) as c:
+    with TestClient(make_app(llm, orchestrator), client=LOOPBACK_CLIENT) as c:
+        assert c.app.state.agent_orchestrator == orchestrator
         yield c, llm
     assert llm.tool_steps == [], "unused scripted turns"
 
@@ -341,12 +353,12 @@ def test_provider_error_keeps_the_trace(agent, docs) -> None:
     assert r["salary_credit_match"]["outcome"] == "matched" and r["findings"] == [] and r["trace"][-1]["detail"] == {"error": "llm_provider_error"}
 
 
-def test_soft_deadline_stops_before_a_model_call(docs) -> None:
+def test_soft_deadline_stops_before_a_model_call(docs, orchestrator) -> None:
     llm = FakeLLM()
-    with TestClient(make_app(llm), client=LOOPBACK_CLIENT) as c:
+    with TestClient(make_app(llm, orchestrator), client=LOOPBACK_CLIENT) as c:
         ctx = DocumentContext(None, BankStatement(docs[1]["v01"]), 5, 15)
         import asyncio
-        r = asyncio.run(loop.run(c.app.state, llm, Registry(), ctx, "q", deadline_seconds=-1))
+        r = asyncio.run(runner_for(orchestrator)(c.app.state, llm, Registry(), ctx, "q", deadline_seconds=-1))
     assert (r.status, r.stopped_reason, r.turns_used, llm.tool_calls_log) == ("incomplete", "deadline", 0, [])
 
 
@@ -361,11 +373,11 @@ def test_provider_slot_is_released_after_each_turn(agent, docs) -> None:
 # --- request rules ----------------------------------------------------------------------------------
 
 
-def test_request_rules(docs) -> None:
-    with TestClient(make_app(None), client=LOOPBACK_CLIENT) as c:
+def test_request_rules(docs, orchestrator) -> None:
+    with TestClient(make_app(None, orchestrator), client=LOOPBACK_CLIENT) as c:
         assert c.post("/agent/assess", json=body(docs, "s10", "v01")).json()["error"]["code"] == "llm_unavailable"
     llm = FakeLLM()
-    with TestClient(make_app(llm), client=LOOPBACK_CLIENT) as c:
+    with TestClient(make_app(llm, orchestrator), client=LOOPBACK_CLIENT) as c:
         assert c.post("/agent/assess", json={"question": "x"}).status_code == 422
         assert c.post("/agent/assess", json=body(docs, "s10", "v01", question="  ")).status_code == 422
         assert c.post("/agent/assess", json=body(docs, "s10", "v01", question="x" * 501)).status_code == 422

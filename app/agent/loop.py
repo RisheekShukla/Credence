@@ -1,4 +1,5 @@
-"""The bounded agent loop (Phase 17). No framework: a for-loop over model turns.
+"""The bounded agent loop (Phase 17): the MANUAL orchestrator, a for-loop over model turns. The LangGraph
+orchestrator (app/agent/graph.py) sequences the same step functions defined here.
 
     intro (question + which documents exist, no amounts)
     for turn in 1..AGENT_MAX_TURNS:
@@ -28,7 +29,7 @@ from app.agent import findings as fnd
 from app.agent.tools import DocumentContext, Execution, Registry
 from app.api import run_bounded
 from app.findoc.salary_match_schemas import SalaryCreditMatchResponse
-from app.llm import LLMError, LLMUsage, ModelMessage, ToolCall, ToolCallingClient, ToolDeclaration, ToolResponse, ToolResultMessage, UserMessage
+from app.llm import LLMError, LLMUsage, ModelMessage, ToolCall, ToolCallingClient, ToolDeclaration, ToolResponse, ToolResultMessage, ToolStep, UserMessage
 
 SYSTEM_INSTRUCTION = f"""You help a human loan reviewer understand an applicant's salary slip and bank statement.
 
@@ -106,11 +107,140 @@ def _raw_args(call: ToolCall) -> str:
     return _clip(json.dumps(call.args, default=str), 300)
 
 
+# --- one turn, step by step: shared by this loop and the LangGraph orchestrator (app/agent/graph.py) ---------
+# Each function takes what it needs and returns what changed; neither orchestrator holds business logic
+# of its own, so the two can differ only in how they sequence these steps.
+
+
+def add_usage(usage: dict[str, int], u: LLMUsage) -> dict[str, int]:
+    return {key: value + (getattr(u, key) or 0) for key, value in usage.items()}
+
+
+def model_trace(turn: int, step: ToolStep, queue_ms: float) -> TraceStep:
+    return TraceStep(turn, "model", {"calls": [c.name for c in step.calls], "text": _clip(step.text), "finish_reason": step.finish_reason,
+                                     "model": step.model, "usage": vars(step.usage), "latency_ms": round(step.latency_ms, 1), "queue_ms": round(queue_ms, 1)})
+
+
+def nudge_trace(turn: int) -> TraceStep:
+    return TraceStep(turn, "notice", {"message": "model answered in text; asked to call submit_findings"})
+
+
+@dataclass
+class DataCalls:
+    """What executing the data-tool calls of one turn produced."""
+    responses: list[ToolResponse]
+    evidence: list[EvidenceRecord]
+    refs: dict[str, fnd.EvidenceRef]
+    trace: list[TraceStep]
+    tool_calls: int
+    """Executed data-tool calls so far (whole run)."""
+    refused: int
+    """Calls refused in this turn."""
+    salary_match: SalaryCreditMatchResponse | None
+    """Set when this turn ran salary_credit_match successfully."""
+
+
+def execute_data_calls(calls: tuple[ToolCall, ...], registry: Registry, ctx: DocumentContext, *, turn: int, tool_calls: int,
+                       max_tool_calls: int, evidence_so_far: int) -> DataCalls:
+    """Run every non-submit call in order: over budget → refused, else executed; successful results get the next T<n> id."""
+    out = DataCalls([], [], {}, [], tool_calls, 0, None)
+    for call in calls:
+        if call.name == fnd.SUBMIT_TOOL:
+            continue
+        if out.tool_calls >= max_tool_calls:
+            out.refused += 1
+            result = {"error": "tool_call_budget_exhausted", "detail": "no data-tool calls left; call submit_findings"}
+            out.trace.append(TraceStep(turn, "tool", {"tool": call.name, "status": "refused", "error_code": "tool_call_budget_exhausted", "raw_args": _raw_args(call)}))
+            out.responses.append(ToolResponse(call.id, call.name, result))
+            continue
+        out.tool_calls += 1
+        ex: Execution = registry.execute(call, ctx)
+        if ex.status == "ok":
+            eid = f"T{evidence_so_far + len(out.evidence) + 1}"
+            out.evidence.append(EvidenceRecord(eid, ex.tool, ex.args or {}, ex.result))
+            out.refs[eid] = fnd.EvidenceRef(ex.tool, ex.result.get("outcome") if ex.tool == fnd.SALARY_TOOL else None, ex.result)
+            if ex.tool == fnd.SALARY_TOOL:
+                out.salary_match = ex.full
+            result = {"evidence_id": eid, **ex.result}
+        else:
+            eid, result = None, ex.result
+        out.trace.append(TraceStep(turn, "tool", {"tool": ex.tool, "evidence_id": eid, "status": ex.status, "error_code": ex.error_code,
+                                                  "args": ex.args, "raw_args": None if ex.args is not None else _raw_args(call),
+                                                  "result_chars": ex.result_chars, "latency_ms": round(ex.latency_ms, 2)}))
+        out.responses.append(ToolResponse(call.id, call.name, result))
+    return out
+
+
+def submit_calls(calls: tuple[ToolCall, ...]) -> list[ToolCall]:
+    return [c for c in calls if c.name == fnd.SUBMIT_TOOL]
+
+
+@dataclass
+class Submission:
+    """The verdict on a turn's submit_findings call(s)."""
+    verdict: Literal["accepted", "rejected", "no_progress"]
+    validated: fnd.Validated | None
+    rejection: str | None
+    """The problem as recorded in submit_rejections (rejected and no_progress)."""
+    responses: list[ToolResponse]
+    """Error responses sent back to the model (rejected only)."""
+    trace: list[TraceStep]
+    rejected_seen: dict[str, int]
+    """Updated copy of the rejected-submission signatures."""
+
+
+def review_submission(calls: tuple[ToolCall, ...], refs: dict[str, fnd.EvidenceRef], rejected_seen: dict[str, int], *, turn: int) -> Submission:
+    """submit_findings must be alone and well-formed, then its findings are validated deterministically. The same
+    rejected submission again is no progress: warned once, then the run ends instead of spending its turns."""
+    submits = submit_calls(calls)
+    problem = None
+    if len(submits) > 1 or len(submits) != len(calls):
+        problem = "submit_findings must be the only call in its turn"
+    else:
+        try:
+            args = fnd.SubmitArgs.model_validate(submits[0].args or {})
+        except Exception as exc:  # pydantic ValidationError
+            errors = getattr(exc, "errors", lambda **_: [])(include_input=False)
+            problem = "invalid submit_findings arguments: " + fnd.describe_errors(errors)
+    if problem is None:
+        validated = fnd.validate(args, refs)
+        trace = [TraceStep(turn, "submit", {"status": "accepted", "findings_kept": len(validated.findings), "findings_dropped": len(validated.dropped)})]
+        return Submission("accepted", validated, None, [], trace, dict(rejected_seen))
+    signature = json.dumps([[c.args for c in submits], len(calls)], sort_keys=True, default=str)
+    seen_map = {**rejected_seen, signature: rejected_seen.get(signature, 0) + 1}
+    seen = seen_map[signature]
+    trace = [TraceStep(turn, "submit", {"status": "rejected", "problem": _clip(problem), "identical_repeats": seen - 1})]
+    if seen >= config.AGENT_MAX_IDENTICAL_REJECTIONS:
+        trace.append(TraceStep(turn, "notice", {"message": f"the same rejected submission arrived {seen} times; run stopped"}))
+        return Submission("no_progress", None, problem, [], trace, seen_map)
+    detail = problem + (" This submission is identical to one already rejected: change what the error names, or the run ends." if seen > 1 else "")
+    responses = [ToolResponse(c.id, c.name, {"error": "submit_rejected", "detail": detail}) for c in submits]
+    return Submission("rejected", None, problem, responses, trace, seen_map)
+
+
+def results_message(responses: list[ToolResponse], *, turn: int, max_turns: int, tool_calls: int, max_tool_calls: int) -> ToolResultMessage:
+    """Every response of the turn carries what is left of the budget."""
+    budget = {"turns_left": max_turns - turn, "tool_calls_left": max(0, max_tool_calls - tool_calls)}
+    return ToolResultMessage(tuple(ToolResponse(r.call_id, r.name, {**r.response, "budget": budget}) for r in responses))
+
+
+def declarations_for(registry: Registry, ctx: DocumentContext) -> list[ToolDeclaration]:
+    return registry.declarations(ctx) + [ToolDeclaration(fnd.SUBMIT_TOOL, fnd.SUBMIT_DESCRIPTION, fnd.SUBMIT_PARAMETERS)]
+
+
+def model_work(llm: ToolCallingClient, messages: list, declarations: list[ToolDeclaration]):
+    """The blocking provider call of one turn, for run_bounded (worker thread)."""
+    return functools.partial(llm.generate_with_tools, SYSTEM_INSTRUCTION, list(messages), declarations, max_output_tokens=config.AGENT_MAX_OUTPUT_TOKENS)
+
+
+# --- the manual orchestrator (baseline) ------------------------------------------------------------------
+
+
 async def run(state, llm: ToolCallingClient, registry: Registry, ctx: DocumentContext, question: str, *,
               max_turns: int = config.AGENT_MAX_TURNS, max_tool_calls: int = config.AGENT_MAX_TOOL_CALLS,
               deadline_seconds: float = config.AGENT_DEADLINE_SECONDS) -> AgentRun:
     started = time.perf_counter()
-    declarations = registry.declarations(ctx) + [ToolDeclaration(fnd.SUBMIT_TOOL, fnd.SUBMIT_DESCRIPTION, fnd.SUBMIT_PARAMETERS)]
+    declarations = declarations_for(registry, ctx)
     messages: list = [UserMessage(introduction(question, ctx))]
     evidence: list[EvidenceRecord] = []
     refs: dict[str, fnd.EvidenceRef] = {}
@@ -125,89 +255,46 @@ async def run(state, llm: ToolCallingClient, registry: Registry, ctx: DocumentCo
     error_code: str | None = None
     turn = 0
 
-    def add_usage(u: LLMUsage) -> None:
-        for key in usage:
-            usage[key] += getattr(u, key) or 0
-
     for turn in range(1, max_turns + 1):
         if time.perf_counter() - started > deadline_seconds:
             stopped, turn = "deadline", turn - 1
             break
-        work = functools.partial(llm.generate_with_tools, SYSTEM_INSTRUCTION, list(messages), declarations, max_output_tokens=config.AGENT_MAX_OUTPUT_TOKENS)
         try:
-            step, queue_ms = await run_bounded(state, work)
+            step, queue_ms = await run_bounded(state, model_work(llm, messages, declarations))
         except LLMError as exc:
             trace.append(TraceStep(turn, "model", {"error": exc.code}))
             stopped, error_code = "provider_error", exc.code
             break
-        add_usage(step.usage)
-        trace.append(TraceStep(turn, "model", {"calls": [c.name for c in step.calls], "text": _clip(step.text), "finish_reason": step.finish_reason,
-                                               "model": step.model, "usage": vars(step.usage), "latency_ms": round(step.latency_ms, 1), "queue_ms": round(queue_ms, 1)}))
+        usage = add_usage(usage, step.usage)
+        trace.append(model_trace(turn, step, queue_ms))
         messages.append(ModelMessage(step.text, step.calls, step.provider_content))
         if not step.calls:
             messages.append(UserMessage(NUDGE))
-            trace.append(TraceStep(turn, "notice", {"message": "model answered in text; asked to call submit_findings"}))
+            trace.append(nudge_trace(turn))
             continue
 
-        submits = [c for c in step.calls if c.name == fnd.SUBMIT_TOOL]
-        responses: list[ToolResponse] = []
-        for call in step.calls:
-            if call.name == fnd.SUBMIT_TOOL:
-                continue
-            if tool_calls >= max_tool_calls:
-                refused += 1
-                result = {"error": "tool_call_budget_exhausted", "detail": "no data-tool calls left; call submit_findings"}
-                trace.append(TraceStep(turn, "tool", {"tool": call.name, "status": "refused", "error_code": "tool_call_budget_exhausted", "raw_args": _raw_args(call)}))
-                responses.append(ToolResponse(call.id, call.name, result))
-                continue
-            tool_calls += 1
-            ex: Execution = registry.execute(call, ctx)
-            if ex.status == "ok":
-                eid = f"T{len(evidence) + 1}"
-                evidence.append(EvidenceRecord(eid, ex.tool, ex.args or {}, ex.result))
-                refs[eid] = fnd.EvidenceRef(ex.tool, ex.result.get("outcome") if ex.tool == fnd.SALARY_TOOL else None, ex.result)
-                if ex.tool == fnd.SALARY_TOOL:
-                    salary_match = ex.full
-                result = {"evidence_id": eid, **ex.result}
-            else:
-                eid, result = None, ex.result
-            trace.append(TraceStep(turn, "tool", {"tool": ex.tool, "evidence_id": eid, "status": ex.status, "error_code": ex.error_code,
-                                                  "args": ex.args, "raw_args": None if ex.args is not None else _raw_args(call),
-                                                  "result_chars": ex.result_chars, "latency_ms": round(ex.latency_ms, 2)}))
-            responses.append(ToolResponse(call.id, call.name, result))
+        data = execute_data_calls(step.calls, registry, ctx, turn=turn, tool_calls=tool_calls, max_tool_calls=max_tool_calls, evidence_so_far=len(evidence))
+        evidence += data.evidence
+        refs.update(data.refs)
+        trace += data.trace
+        tool_calls, refused = data.tool_calls, refused + data.refused
+        salary_match = data.salary_match or salary_match
+        responses = data.responses
 
-        if submits:
-            problem = None
-            if len(submits) > 1 or len(submits) != len(step.calls):
-                problem = "submit_findings must be the only call in its turn"
-            else:
-                try:
-                    args = fnd.SubmitArgs.model_validate(submits[0].args or {})
-                except Exception as exc:  # pydantic ValidationError
-                    errors = getattr(exc, "errors", lambda **_: [])(include_input=False)
-                    problem = "invalid submit_findings arguments: " + fnd.describe_errors(errors)
-            if problem is None:
-                validated = fnd.validate(args, refs)
-                trace.append(TraceStep(turn, "submit", {"status": "accepted", "findings_kept": len(validated.findings), "findings_dropped": len(validated.dropped)}))
-                stopped = "completed"
+        if submit_calls(step.calls):
+            sub = review_submission(step.calls, refs, rejected_seen, turn=turn)
+            trace += sub.trace
+            rejected_seen = sub.rejected_seen
+            if sub.verdict == "accepted":
+                validated, stopped = sub.validated, "completed"
                 break
-            # The same rejected submission again is no progress: warn once, then end the run instead of spending its turns.
-            signature = json.dumps([[c.args for c in submits], len(step.calls)], sort_keys=True, default=str)
-            seen = rejected_seen[signature] = rejected_seen.get(signature, 0) + 1
-            submit_rejections.append(problem)
-            trace.append(TraceStep(turn, "submit", {"status": "rejected", "problem": _clip(problem), "identical_repeats": seen - 1}))
-            if seen >= config.AGENT_MAX_IDENTICAL_REJECTIONS:
-                trace.append(TraceStep(turn, "notice", {"message": f"the same rejected submission arrived {seen} times; run stopped"}))
+            submit_rejections.append(sub.rejection)
+            if sub.verdict == "no_progress":
                 stopped = "no_progress"
                 break
-            if seen > 1:
-                problem += " This submission is identical to one already rejected: change what the error names, or the run ends."
-            for c in submits:
-                responses.append(ToolResponse(c.id, c.name, {"error": "submit_rejected", "detail": problem}))
+            responses = responses + sub.responses
 
-        budget = {"turns_left": max_turns - turn, "tool_calls_left": max(0, max_tool_calls - tool_calls)}
-        responses = [ToolResponse(r.call_id, r.name, {**r.response, "budget": budget}) for r in responses]
-        messages.append(ToolResultMessage(tuple(responses)))
+        messages.append(results_message(responses, turn=turn, max_turns=max_turns, tool_calls=tool_calls, max_tool_calls=max_tool_calls))
 
     return AgentRun("completed" if stopped == "completed" else "incomplete", stopped, error_code, validated, submit_rejections, evidence, trace,
                     salary_match, turn, tool_calls, refused, usage, (time.perf_counter() - started) * 1000)

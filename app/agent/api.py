@@ -3,9 +3,16 @@
 Stateless. The caller submits a question and the extraction results it already
 holds; the model may only call the registered tools on those documents and must
 finish with structured, evidence-cited findings that are validated
-deterministically. No persistence, no policy lookup, no framework."""
+deterministically. No persistence, no policy lookup.
+
+Two orchestrators sequence the same steps: the manual loop (app/agent/loop.py,
+the baseline) and a LangGraph StateGraph (app/agent/graph.py). AGENT_ORCHESTRATOR
+picks one at startup; request and response are identical for both."""
 
 from __future__ import annotations
+
+import os
+from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter, Request
 
@@ -28,6 +35,26 @@ from app.schemas import ErrorResponse
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 
+Runner = Callable[..., Awaitable[loop.AgentRun]]
+
+
+def runner_for(name: str) -> Runner:
+    """The run function of an orchestrator. The LangGraph module (and langgraph/langsmith with it) is imported
+    only when that orchestrator is chosen."""
+    if name == "manual":
+        return loop.run
+    if name == "langgraph":
+        from app.agent import graph
+        return graph.run
+    raise ValueError(f"{config.AGENT_ORCHESTRATOR_ENV}={name!r} is not supported ({' | '.join(config.AGENT_ORCHESTRATORS)})")
+
+
+def orchestrator_from_env() -> str:
+    """The app's default: AGENT_ORCHESTRATOR from the environment, then .env; config.AGENT_DEFAULT_ORCHESTRATOR when unset."""
+    from app.db import load_dotenv  # local: keeps this module free of psycopg at import
+    load_dotenv()
+    return os.environ.get(config.AGENT_ORCHESTRATOR_ENV, "").strip().lower() or config.AGENT_DEFAULT_ORCHESTRATOR
+
 PROVENANCE_NOTE = ("The documents are extraction results submitted by the caller; the tools compute over them deterministically but did "
                    "not re-read the PDFs, and the applicant's identity is not verified.")
 DECISION_NOTE = ("Findings are evidence summaries for a human reviewer, written by a model and checked deterministically against the tool "
@@ -42,7 +69,7 @@ async def agent_assess(body: AgentAssessRequest, request: Request) -> AgentAsses
     if llm is None or not hasattr(llm, "generate_with_tools"):
         raise LLMUnavailableError("no LLM provider with tool calling configured")
     ctx = DocumentContext(body.salary_slip, body.bank_statement, body.days_before, body.days_after)
-    r = await loop.run(request.app.state, llm, Registry(), ctx, body.question.strip())
+    r = await request.app.state.agent_runner(request.app.state, llm, Registry(), ctx, body.question.strip())
     v = r.validated
     submitted = len(v.findings) + len(v.dropped) if v else 0
     return AgentAssessResponse(

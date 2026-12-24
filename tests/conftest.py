@@ -5,7 +5,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import LLM_PROVIDER_ENV, OCR_TESSDATA_FALLBACK_ENV, OCR_TESSDATA_PATH_ENV, RERANKER_ENABLED_ENV
+from app.config import AGENT_ORCHESTRATOR_ENV, LLM_PROVIDER_ENV, OCR_TESSDATA_FALLBACK_ENV, OCR_TESSDATA_PATH_ENV, RERANKER_ENABLED_ENV
 from app.db import apply_migrations, database_name, load_dotenv
 from app.main import create_app
 from tests.fake_embedding import fake_model
@@ -30,6 +30,9 @@ def pytest_configure(config) -> None:
     # Likewise the default LLM loader would read GEMINI_API_KEY from .env and build a
     # Gemini client; tests inject a scripted FakeLLM or None instead.
     os.environ[LLM_PROVIDER_ENV] = "none"
+    # The agent's orchestrator: the built-in default, whatever a developer's environment or .env says
+    # (agent tests choose one explicitly; empty = unset for the loader, and .env cannot re-populate it).
+    os.environ[AGENT_ORCHESTRATOR_ENV] = ""
     # And the default OCR loader would honour a developer's TESSDATA_PREFIX; the financial
     # tests decide per test whether OCR is "available" (ocr marker) or not.
     global OCR_TESSDATA_FROM_ENV

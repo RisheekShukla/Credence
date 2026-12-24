@@ -29,3 +29,12 @@ elasticsearch==9.6.0
 # app/llm.py). Timeouts are milliseconds and the SDK retries 5x by default:
 # both are set explicitly in the adapter.
 google-genai==3.9.0
+
+# Agent orchestration (Phase 18). LangGraph sequences the agent's turns as a StateGraph
+# (app/agent/graph.py, the only module that imports it; imported only when
+# AGENT_ORCHESTRATOR=langgraph, the default). No checkpointer. langchain-core and
+# langsmith come with it: LangSmith tracing is forced off per invocation
+# (tracing_context(enabled=False), tests/test_agent_parity.py), so they are pinned too.
+langgraph==1.3.6
+langchain-core==1.9.6
+langsmith==0.18.2
