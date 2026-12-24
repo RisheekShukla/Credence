@@ -27,7 +27,7 @@ from app.errors import register_exception_handlers
 from app.findoc.api import router as financial_router
 from app.findoc.bank_api import router as bank_statement_router
 from app.findoc.salary_match_api import router as salary_match_router
-from app.agent.api import router as agent_router
+from app.agent.api import orchestrator_from_env, router as agent_router, runner_for
 from app.findoc.ocr import OCRConfig, load_ocr_if_configured
 from app.inference import InferenceGate
 from app.keyword_index import KeywordIndex, elasticsearch_index, elasticsearch_url
@@ -47,6 +47,7 @@ def create_app(
     reranker_loader: Callable[[], RerankerModel | None] = RerankerModel.load_if_enabled,
     llm_loader: Callable[[], LLMClient | None] = load_llm_if_configured,
     ocr_loader: Callable[[], OCRConfig | None] = load_ocr_if_configured,
+    agent_orchestrator: Callable[[], str] = orchestrator_from_env,
 ) -> FastAPI:
     """`model_loader` runs once at startup (lifespan). It is a parameter so tests
     can supply an in-memory fake instead of loading torch and the real model.
@@ -66,6 +67,10 @@ def create_app(
     default reads OCR_TESSDATA_PATH / TESSDATA_PREFIX; unset → native PDFs only,
     a scanned page answers 503 ocr_unavailable). A configured folder without the
     language file stops the startup. Tests pass `lambda: None`.
+
+    `agent_orchestrator` names the orchestrator of POST /agent/assess (manual |
+    langgraph; the default reads AGENT_ORCHESTRATOR, langgraph when unset). An
+    unknown name stops the startup.
 
     `database`: a connection URL, or FROM_ENV (default) to read DATABASE_URL at
     startup and fail fast when it is missing or unreachable. Tests of the
@@ -88,6 +93,8 @@ def create_app(
         app.state.llm = llm_loader()  # None = no answer generation; the key stays inside the adapter's SDK client
         app.state.llm_slots = asyncio.Semaphore(LLM_MAX_CONCURRENT_REQUESTS)
         app.state.llm_in_flight = 0
+        app.state.agent_orchestrator = agent_orchestrator()
+        app.state.agent_runner = runner_for(app.state.agent_orchestrator)
         app.state.gate = inference_gate or InferenceGate(
             INFERENCE_MAX_WAITING, INFERENCE_WAIT_TIMEOUT_SECONDS
         )

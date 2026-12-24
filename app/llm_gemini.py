@@ -15,6 +15,10 @@ because the SDK's defaults are not what the service wants:
 * Errors: the SDK's ClientError / ServerError (both carry `.code`) and the
   transport's timeouts are mapped to the LLMError hierarchy. Messages name the
   class and the HTTP status only: no prompt text, no key, no response body.
+  Every failed call is logged server-side once (logger `credence.llm`, WARNING):
+  error code, SDK exception class, HTTP status, the provider's status enum, the
+  wrapped cause's class, elapsed time; never prompts, documents or provider text.
+  The API keeps answering with fixed sentences; the log is for diagnosis.
 * Secrets: the key is read once by `from_env`, given to `genai.Client`, and not
   kept on this object.
 * Tool calling (Phase 17, `generate_with_tools`): native function declarations
@@ -27,12 +31,14 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 from typing import Any
 
 from app import config
 from app.llm import (
     LLMBlockedError,
+    LLMError,
     LLMIdentity,
     LLMProviderError,
     LLMQuotaError,
@@ -101,7 +107,11 @@ class GeminiClient:
         )
         contents = [types.Content(role="user", parts=[types.Part.from_text(text=prompt.evidence), types.Part.from_text(text=prompt.question)])]
         response, latency_ms = self._send(contents, generation_config)
-        return _result(response, latency_ms, self.identity.model)
+        try:
+            return _result(response, latency_ms, self.identity.model)
+        except LLMError as err:  # blocked / truncated / empty: the HTTP call itself succeeded
+            self._log_failure(err, latency_ms, http_status=200)
+            raise
 
     def generate_with_tools(self, system: str, messages: list[Message], tools: list[ToolDeclaration], *,
                             max_output_tokens: int) -> ToolStep:
@@ -119,26 +129,65 @@ class GeminiClient:
             http_options=_http_options(self.identity.timeout_seconds),
         )
         response, latency_ms = self._send(_contents(messages), generation_config)
-        return _tool_step(response, latency_ms, self.identity.model)
+        try:
+            return _tool_step(response, latency_ms, self.identity.model)
+        except LLMError as err:  # blocked / truncated / malformed call / empty turn
+            self._log_failure(err, latency_ms, http_status=200)
+            raise
 
     def _send(self, contents: list, generation_config) -> tuple[Any, float]:
-        """One request, one attempt; SDK and transport errors mapped to the LLMError hierarchy."""
+        """One request, one attempt; SDK and transport errors mapped to the LLMError hierarchy.
+
+        Every failure is logged once (`_log_failure`) before it is raised."""
         from google.genai import errors
 
         started = time.perf_counter()
         try:
             response = self._client.models.generate_content(model=self.identity.model, contents=contents, config=generation_config)
-        except errors.ClientError as exc:
-            if exc.code == 429:
-                raise LLMQuotaError(f"gemini rejected the request: HTTP 429 (rate limit or quota)") from None
-            raise LLMProviderError(f"gemini rejected the request: HTTP {exc.code}") from None
-        except errors.ServerError as exc:
-            raise LLMProviderError(f"gemini server error: HTTP {exc.code}") from None
-        except Exception as exc:  # transport level: httpx timeouts, connection errors
-            if _is_timeout(exc):
-                raise LLMTimeoutError(f"gemini did not answer within {self.identity.timeout_seconds:.0f} s") from None
-            raise LLMProviderError(f"gemini transport failure: {type(exc).__name__}") from None
+        except Exception as exc:
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            http_status = provider_status = None
+            if isinstance(exc, errors.ClientError):
+                http_status, provider_status = exc.code, exc.status
+                err = (LLMQuotaError("gemini rejected the request: HTTP 429 (rate limit or quota)") if exc.code == 429
+                       else LLMProviderError(f"gemini rejected the request: HTTP {exc.code}"))
+            elif isinstance(exc, errors.ServerError):
+                http_status, provider_status = exc.code, exc.status
+                err = LLMProviderError(f"gemini server error: HTTP {exc.code}")
+            elif _is_timeout(exc):  # transport level: httpx timeouts
+                err = LLMTimeoutError(f"gemini did not answer within {self.identity.timeout_seconds:.0f} s")
+            else:  # transport level: connection errors, anything else the SDK raised
+                err = LLMProviderError(f"gemini transport failure: {type(exc).__name__}")
+            self._log_failure(err, elapsed_ms, sdk_exception=type(exc).__name__, http_status=http_status,
+                              provider_status=provider_status, cause=exc.__cause__ or exc.__context__)
+            raise err from None
         return response, (time.perf_counter() - started) * 1000
+
+    def _log_failure(self, err: LLMError, elapsed_ms: float, *, sdk_exception: str | None = None, http_status: int | None = None,
+                     provider_status: str | None = None, cause: BaseException | None = None) -> None:
+        """One WARNING line per failed provider call, for diagnosis after the fact.
+
+        Only structured, non-content fields: our error code and its fixed message (built from class
+        names, HTTP codes and finish-reason enums, never from prompt or response text), the SDK
+        exception class, the HTTP status, the provider's status enum (anything not enum-shaped is
+        replaced), the class of a wrapped cause, timings. Never the prompt, the documents, tool
+        results, the provider's error message or details, or the key."""
+        log.warning(
+            "gemini call failed: model=%s error=%s reason=%r sdk_exception=%s http_status=%s provider_status=%s cause=%s "
+            "elapsed_ms=%.0f timeout_s=%.0f",
+            self.identity.model, err.code, err.message, sdk_exception, http_status, _enum_or_marker(provider_status),
+            type(cause).__name__ if cause is not None else None, elapsed_ms, self.identity.timeout_seconds,
+        )
+
+
+_ENUM = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+
+
+def _enum_or_marker(value: Any) -> str | None:
+    """The provider's status is logged only when it looks like an enum name (e.g. DEADLINE_EXCEEDED)."""
+    if value is None:
+        return None
+    return value if isinstance(value, str) and _ENUM.fullmatch(value) else "unrecognized"
 
 
 def _contents(messages: list[Message]) -> list:

@@ -423,3 +423,10 @@ AGENT_MAX_FINDINGS: Final[int] = 10
 # (the first repeat is answered with a warning). Turn and tool budgets are unchanged.
 AGENT_MAX_IDENTICAL_REJECTIONS: Final[int] = 3
 AGENT_QUESTION_MAX_CHARS: Final[int] = 500
+# Which orchestrator sequences the agent's turns (Phase 18). Both run the same step functions
+# (app/agent/loop.py) and are held to identical results by tests/test_agent_parity.py.
+AGENT_ORCHESTRATOR_ENV: Final[str] = "AGENT_ORCHESTRATOR"
+AGENT_ORCHESTRATORS: Final[tuple[str, ...]] = ("manual", "langgraph")
+AGENT_DEFAULT_ORCHESTRATOR: Final[str] = "langgraph"
+"""Read once at startup (environment, then .env); an unknown value stops the startup. "manual" keeps the
+Phase 17 loop available as the comparison baseline."""

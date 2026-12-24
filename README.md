@@ -536,7 +536,7 @@ Fixtures: `data/synthetic/salary_verification/statements.json` (v01–v03, rende
 
 ### `POST /agent/assess`
 
-JSON body `{question, salary_slip?, bank_statement?, days_before?, days_after?}` (at least one document; the two extraction responses unchanged). A bounded tool-calling loop (`app/agent/`, no framework): the model chooses which deterministic tool to run, the server runs it, and the model must finish by calling `submit_findings` with structured findings that cite evidence ids. Needs a provider with tool calling (`503 llm_unavailable` otherwise). Stateless; no policy lookup, no persistence.
+JSON body `{question, salary_slip?, bank_statement?, days_before?, days_after?}` (at least one document; the two extraction responses unchanged). A bounded tool-calling loop (`app/agent/`): the model chooses which deterministic tool to run, the server runs it, and the model must finish by calling `submit_findings` with structured findings that cite evidence ids. Needs a provider with tool calling (`503 llm_unavailable` otherwise). Stateless; no policy lookup, no persistence.
 
 - **Native Gemini function calling** (`app/llm_gemini.py: generate_with_tools`): JSON-schema function declarations, `automatic_function_calling.disable=True` (the SDK would otherwise execute Python callables itself), mode AUTO; the model's own turn is replayed verbatim so its thought signatures survive. Provider-neutral types in `app/llm.py` (`ToolDeclaration`, `ToolCall`, `ToolStep`, messages, `ToolCallingClient`).
 - **Validated registry** (`app/agent/tools.py`): `salary_credit_match` (no arguments: the window comes from the request), `bank_summary(month?)`, `bank_transactions(direction?, month?, text?, limit ≤ 20, offset)`. Hand-written JSON schemas for the provider, Pydantic models with `extra="forbid"` for enforcement (a test keeps them in step). **No tool takes a monetary value**; the documents are the request's, held server-side. Unknown tool, invalid arguments (input never echoed), missing document, handler exception (logged) or a result over 8,000 characters → a structured error the model can read, never an exception and never a silent truncation. Results are compact: narrations cut to 80 characters, ≤ 5 salary candidates, paged transactions.
@@ -544,6 +544,34 @@ JSON body `{question, salary_slip?, bank_statement?, days_before?, days_after?}`
 - **Findings validation** (`app/agent/findings.py`, deterministic, never rewrites): each finding is a `fact` (restates values; may cite any result, including the salary match's slip and transaction fields; `salary_outcome: not_applicable`; outcome language such as "matched", "provisional" or "the salary was credited" → `outcome_in_fact`) or a `conclusion` (must cite `salary_credit_match` and repeat its outcome exactly: `salary_outcome_mismatch`, which stops a provisional or ambiguous result from being reported as a match, or `salary_outcome_without_evidence`). Every amount and ISO date in a claim must be the value of a field the finding names in `values` (`{evidence: "T1", field: "slip.net_salary"}`, resolved by the server in that cited result: `unknown_field`, `unsupported_value`; one direction only: a named field whose number the claim describes in words is fine); whether the words around a number name that field correctly is not checked, but the resolved fields are returned with the finding. Two coverages are kept apart in the tool results: `salary_credit_match.window_coverage` (does the statement contain every day of the matching window) and `bank_summary.statement.extraction_coverage` (were the statement's pages and rows read completely), each with a `meaning` line naming the other. A finding is also dropped when it cites an unknown evidence id, uses certainty language (`verified`, `confirmed`, `proven`, `conclusive` …; negated forms allowed) or decision language (`approve`, `reject`, `eligible`, `creditworthy` …). Open questions are dropped only for decision language. Kept conclusions carry the outcome copied by the server (facts carry none); the response also carries the full deterministic `salary_credit_match` block, which is authoritative.
 - **Response**: `status` completed|incomplete, `stopped_reason` completed|turn_limit|deadline|provider_error (+ `error_code`; the trace and evidence gathered so far are kept), `findings`, `dropped_findings`, `open_questions`, `salary_credit_match`, `evidence` (id, tool, validated args, the exact result the model saw), `trace` (per turn: model step with calls/usage/latency/queue, tool steps with status/error/evidence id/size, submit outcome, notices), `verification`, `limits`, `usage`, `provenance` (caller-submitted, `independently_verified: false`).
 - Tests: `tests/test_agent.py` (FakeLLM scripted turns over the real extraction results of the synthetic PDFs) and `tests/test_llm_gemini_tools.py` (adapter against a stubbed SDK). No live Gemini call has been made for the agent.
+
+### Orchestration: LangGraph and the manual baseline (Phase 18)
+
+Two orchestrators sequence the same turn steps; `AGENT_ORCHESTRATOR` (environment, then `.env`) picks one at startup, `langgraph` by default, `manual` for the Phase 17 loop; an unknown value stops the startup. Request, response, budgets, evidence ids, error handling and stop reasons are identical for both.
+
+```
+START → limits ──turn_limit / deadline──────────────────────────► END
+          │ ok
+          ▼
+        model ──provider_error──────────────────────────────────► END
+          │ no calls                │ calls
+          ▼                         ▼
+        nudge → limits            tools ──no submit──► feedback → limits
+                                    │ submit present
+                                    ▼
+                                submission ──accepted / no_progress──► END
+                                    │ rejected
+                                    ▼
+                                feedback → limits
+```
+
+- **Shared steps** (`app/agent/loop.py`): `execute_data_calls`, `review_submission`, `results_message`, `model_trace`, `add_usage`, `model_work`. The manual `run` and the graph nodes (`app/agent/graph.py`) only sequence them, so business logic exists once.
+- **State** (`AgentState`, a `TypedDict`): messages, trace, evidence and submit rejections are appended through `operator.add` reducers; counters, refs, the no-progress signatures, the last model turn and the pending tool responses are overwritten. Request-fixed dependencies (app state with the provider slots, LLM client, registry, documents, declarations, limits, start time) are LangGraph runtime context (`AgentDeps`), never state. The graph is compiled once, **without a checkpointer**: nothing outlives the request.
+- **Cancellation**: the `model` node awaits the same `run_bounded`; a cancelled request never frees the provider slot while the provider thread runs (tested for both orchestrators).
+- **Recursion limit**: `5 × max_turns + 2`, exactly the longest legal run (a rejected submission on every turn, then the final limits check); the turn budget, not the recursion limit, ends every run (a test shows one less raises `GraphRecursionError`).
+- **No external tracing**: with `LANGSMITH_TRACING=true` LangGraph attaches a LangSmith tracer and uploads the run (state included) by itself; every invocation runs inside `tracing_context(enabled=False)` with no callbacks, verified in a subprocess with tracing enabled in the environment (and a control run that does attach a tracer).
+- LangGraph (and langsmith) is imported only when `langgraph` is selected (about 0.7 s at startup).
+- Tests: `tests/test_agent.py` runs every loop scenario under both orchestrators; `tests/test_agent_parity.py` gives 17 scripted scenarios unchanged to both and asserts the identical response (timings aside) and the identical conversation sent to the model on every turn, plus deadline (before the first and after a slow turn), unexpected-exception propagation, cancellation, graph shape, recursion limit, tracing and startup selection. Three deliberate in-memory mutations of the graph (nudge skipping the limits check, budget off by one turn, no_progress ignored) each fail the parity tests.
 
 ## Design notes
 
