@@ -30,7 +30,7 @@ from typing import Literal
 from app.findoc.dates import DateFormat, DateToken, StatementPeriod, establish_format, match_date, parse_date, parse_period
 from app.findoc.layout import Line
 from app.findoc.normalize import money_values, normalize_text, parse_currency
-from app.findoc.table import ColumnMap, analyse_row, find_header, footer_kind, is_continuation, validate_inherited
+from app.findoc.table import ColumnMap, analyse_row, find_header, footer_kind, is_continuation, is_prose, summary_box, validate_inherited
 
 TransactionStatus = Literal["ok", "ambiguous"]
 Source = Literal["deterministic", "fallback"]
@@ -173,12 +173,19 @@ class Statement:
 # --- pass 1: dates and header fields ------------------------------------------------------------------
 
 
-def _header_field(line: Line) -> tuple[str, HeaderField] | None:
-    m = _LABEL_VALUE.match(line.text.split(" | ")[0]) or _LABEL_VALUE.match(line.text)
-    if not m:
-        return None
-    name = HEADER_FIELDS.get(normalize_text(m.group(1)))
-    return (name, HeaderField(m.group(2).strip(), line.ref)) if name else None
+def _header_fields(line: Line) -> list[tuple[str, HeaderField]]:
+    """`Label: value` pairs of a line. Every column segment is read (`Account Holder: A | Account Number: B`,
+    `... | IFSC: X | Currency: INR`); the whole line is the fallback when no segment holds a known label."""
+    hits: list[tuple[str, HeaderField]] = []
+    for text in line.text.split(" | "):
+        m = _LABEL_VALUE.match(text)
+        if m and (name := HEADER_FIELDS.get(normalize_text(m.group(1)))):
+            hits.append((name, HeaderField(m.group(2).strip(), line.ref)))
+    if not hits:
+        m = _LABEL_VALUE.match(line.text)
+        if m and (name := HEADER_FIELDS.get(normalize_text(m.group(1)))):
+            hits.append((name, HeaderField(m.group(2).strip(), line.ref)))
+    return hits
 
 
 def collect_dates(pages: list[list[Line]]) -> list[DateToken]:
@@ -266,6 +273,38 @@ def _transaction(line: Line, cmap: ColumnMap, token: DateToken, fmt: DateFormat,
     return Transaction(line.page, [line.ref], token.text.strip(), parsed, description, reference, debit, credit, amount, balance, status, "; ".join(issues) or None)
 
 
+CENTRED_CELL_SYMMETRY = 0.25
+"""Allowed difference between the gaps above and below a centred cell's dated row, in line heights."""
+
+
+def _narration_only(line: Line, cmap: ColumnMap) -> bool:
+    if match_date(line.text) or footer_kind(line.text) or _PAGE_MARKER.match(line.text) or not is_continuation(line, cmap):
+        return False
+    row = analyse_row(line, cmap)
+    return bool(row.description_words) and not row.reference_words
+
+
+def _centred_cell_above(lines: list[Line], i: int, cmap: ColumnMap, txn: Transaction) -> Line | None:
+    """The first narration line of a vertically centred two-line cell, printed ABOVE its dated row.
+
+    Tables that centre cells vertically print a two-line narration as one line above and one line
+    below the row's date and amounts, leaving the narration cell of the dated line itself empty.
+    The line above is returned only when all of this holds: the dated row has no narration of its own;
+    the lines directly above and below are narration only (no date, amount, reference or footer);
+    both sit within one line height of the dated row; and the two gaps are equal within
+    CENTRED_CELL_SYMMETRY line heights. Otherwise None, and the line keeps its usual reading."""
+    if txn.description or i == 0 or i + 1 >= len(lines) or not lines[i].words:
+        return None
+    above, row, below = lines[i - 1], lines[i], lines[i + 1]
+    if not (above.words and below.words and _narration_only(above, cmap) and _narration_only(below, cmap)):
+        return None
+    height = max(w.height for w in row.words)
+    gap_above, gap_below = row.y - above.y, below.y - row.y
+    if not (0 < gap_above < height and 0 < gap_below < height):
+        return None
+    return above if abs(gap_above - gap_below) <= CENTRED_CELL_SYMMETRY * height else None
+
+
 def parse_page(lines: list[Line], page_width: float, inherited: ColumnMap | None, fmt: DateFormat, period: StatementPeriod | None) -> PageParse:
     page = lines[0].page if lines else 0
     fields: dict[str, HeaderField] = {}
@@ -289,10 +328,17 @@ def parse_page(lines: list[Line], page_width: float, inherited: ColumnMap | None
     else:
         map_reason, start = ("no header row" if date_rows else None), 0
 
-    for line in lines[:start]:
-        hit = _header_field(line)
-        if hit:
-            fields.setdefault(hit[0], hit[1])
+    summary_values: set[int] = set()  # indexes of summary-box amount lines, already consumed
+    for i, line in enumerate(lines[:start]):
+        for name, field in _header_fields(line):
+            fields.setdefault(name, field)
+        if i in summary_values:
+            continue
+        box = summary_box(line, lines[i + 1]) if i + 1 < len(lines) else None
+        if box is not None:
+            balances.extend(BalanceRecord(kind, page, lines[i + 1].ref, value) for kind, value, _ in box)
+            summary_values.add(i + 1)
+            continue
         kind = footer_kind(line.text)
         if kind in ("opening", "brought_forward"):
             balances.append(_footer(line, kind))
@@ -301,7 +347,12 @@ def parse_page(lines: list[Line], page_width: float, inherited: ColumnMap | None
     seen_row = map_status == "detected"  # with an inherited map the table starts at the first dated row
     table_rows = continuation = 0
     current: Transaction | None = None
-    for line in lines[start:]:
+    last_continuation: tuple[Transaction, str, str] | None = None  # (transaction, line ref, description before it)
+    ended_by_prose: str | None = None
+    for i in range(start, len(lines)):
+        line = lines[i]
+        if i in summary_values:
+            continue
         kind = footer_kind(line.text)
         token = match_date(line.text)
         if _PAGE_MARKER.match(line.text):
@@ -309,6 +360,14 @@ def parse_page(lines: list[Line], page_width: float, inherited: ColumnMap | None
             current = None
             continue
         if kind is not None and token is None:
+            box = summary_box(line, lines[i + 1]) if i + 1 < len(lines) else None
+            if box is not None:
+                balances.extend(BalanceRecord(k, page, lines[i + 1].ref, value) for k, value, _ in box)
+                summary_values.add(i + 1)
+                if any(k in ("carried_forward", "closing", "total_debits", "total_credits") for k, _, _ in box):
+                    in_table = False
+                    current = None
+                continue
             balances.append(_footer(line, kind))
             if kind in ("total_debits", "total_credits") and len(_TOTALS_SPLIT.findall(line.text)) > 1:
                 other = "total_credits" if kind == "total_debits" else "total_debits"
@@ -322,9 +381,15 @@ def parse_page(lines: list[Line], page_width: float, inherited: ColumnMap | None
                 unparsed.append(UnparsedRow(page, line.ref, line.text, map_reason or "no column map", True))
             continue
         if not in_table or (not seen_row and token is None):
-            hit = _header_field(line)
-            if hit:
-                fields.setdefault(hit[0], hit[1])
+            if ended_by_prose and token is not None and analyse_row(line, cmap).has_money:
+                # never let a paragraph hide transactions: a dated row with amounts after it stays visible
+                unparsed.append(UnparsedRow(page, line.ref, line.text, f"dated row with amounts after the table ended at {ended_by_prose}", True))
+                continue
+            for name, field in _header_fields(line):
+                fields.setdefault(name, field)
+            continue
+        if token is None and not is_continuation(line, cmap) and is_prose(line, cmap):
+            in_table, current, ended_by_prose = False, None, line.ref  # a paragraph below the table, not a row
             continue
         seen_row = True
         table_rows += 1
@@ -337,7 +402,22 @@ def parse_page(lines: list[Line], page_width: float, inherited: ColumnMap | None
                 continue
             current = _transaction(line, cmap, token, fmt, period)
             transactions.append(current)
+            above = _centred_cell_above(lines, i, cmap, current)
+            if above is not None:
+                # the narration cell is vertically centred on this dated row: the line above is its first line
+                if last_continuation is not None and last_continuation[1] == above.ref:
+                    owner, _, before = last_continuation
+                    owner.lines.remove(above.ref)
+                    owner.description = before
+                    continuation -= 1
+                else:
+                    unparsed[:] = [u for u in unparsed if u.ref != above.ref]
+                current.lines.append(above.ref)
+                current.description = above.text.strip()
+                continuation += 1
+            last_continuation = None
         elif current is not None and is_continuation(line, cmap):
+            last_continuation = (current, line.ref, current.description)
             current.lines.append(line.ref)
             current.description = (current.description + " " + line.text).strip()
             continuation += 1
@@ -346,6 +426,7 @@ def parse_page(lines: list[Line], page_width: float, inherited: ColumnMap | None
             reason = "row holds amounts but does not start with a date" if money else ("text outside the description column" if current else "text before the first transaction")
             unparsed.append(UnparsedRow(page, line.ref, line.text, reason, money))
             current = None
+            last_continuation = None
     return PageParse(page, map_status, cmap, map_reason, table_rows, transactions, continuation, unparsed, balances, fields, date_rows)
 
 
@@ -360,9 +441,8 @@ def parse(pages: list[list[Line]], page_widths: list[float]) -> Statement:
     fields: dict[str, HeaderField] = {}
     for lines in pages[:1]:
         for line in lines:
-            hit = _header_field(line)
-            if hit:
-                fields.setdefault(hit[0], hit[1])
+            for name, field in _header_fields(line):
+                fields.setdefault(name, field)
     period = parse_period(fields["statement_period"].value) if "statement_period" in fields else None
     if period is None:
         for line in (pages[0] if pages else []):

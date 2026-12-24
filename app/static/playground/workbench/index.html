@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Credence Workbench</title>
+  <link rel="stylesheet" href="workbench.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark">C</span>
+      <div>
+        <h1>Credence Workbench</h1>
+        <p class="subtitle">Evidence for a human reviewer. Nothing here approves, rejects or scores a loan application.</p>
+      </div>
+    </div>
+    <div id="status-line" class="status-line">Checking the service…</div>
+  </header>
+
+  <nav class="steps">
+    <a href="#documents"><span>1</span> Documents</a>
+    <a href="#reconciliation"><span>2</span> Salary credit match</a>
+    <a href="#assessment"><span>3</span> Agent assessment</a>
+    <a href="#evidence"><span>4</span> Evidence</a>
+    <a href="#trace"><span>5</span> Tool trace</a>
+  </nav>
+
+  <main>
+    <section id="documents">
+      <h2>1 · Documents</h2>
+      <p class="hint">Upload a PDF and extract it. Salary-slip extraction makes one LLM call; bank-statement extraction is deterministic (no LLM call).</p>
+      <div class="grid two">
+        <article class="card">
+          <header class="card-head">
+            <h3>Salary slip</h3>
+            <span class="muted">POST /financial/salary-slip/extract</span>
+          </header>
+          <div class="upload">
+            <input type="file" id="slip-file" accept="application/pdf,.pdf">
+            <button id="slip-extract" class="primary" disabled>Extract</button>
+          </div>
+          <div id="slip-result" class="result"></div>
+        </article>
+        <article class="card">
+          <header class="card-head">
+            <h3>Bank statement</h3>
+            <span class="muted">POST /financial/bank-statement/extract</span>
+          </header>
+          <div class="upload">
+            <input type="file" id="statement-file" accept="application/pdf,.pdf">
+            <button id="statement-extract" class="primary" disabled>Extract</button>
+          </div>
+          <div id="statement-result" class="result"></div>
+        </article>
+      </div>
+    </section>
+
+    <section id="reconciliation">
+      <h2>2 · Salary credit match</h2>
+      <p class="hint">Deterministic matching of the slip's net (or gross) salary to a bank credit inside a window around the pay period. No LLM call. Needs both documents.</p>
+      <article class="card">
+        <div class="controls">
+          <label>Days before <input type="number" id="days-before" value="5" min="0" max="31"></label>
+          <label>Days after <input type="number" id="days-after" value="15" min="0" max="45"></label>
+          <button id="match-run" class="primary" disabled>Run match</button>
+          <span class="muted">POST /financial/salary-credit-match</span>
+        </div>
+        <div id="match-result" class="result"></div>
+      </article>
+    </section>
+
+    <section id="assessment">
+      <h2>3 · Agent assessment</h2>
+      <p class="hint">The agent calls deterministic tools over the extracted documents, then submits findings that the server checks against the tool results. Up to 6 LLM calls.</p>
+      <article class="card">
+        <label class="block">Question
+          <textarea id="question" rows="2" maxlength="500">Does the declared salary reach this account?</textarea>
+        </label>
+        <div class="controls">
+          <button id="agent-run" class="primary" disabled>Run assessment</button>
+          <span class="muted">POST /agent/assess · uses the documents extracted above and the match window</span>
+        </div>
+        <div id="agent-result" class="result"></div>
+      </article>
+    </section>
+
+    <section id="evidence">
+      <h2>4 · Evidence</h2>
+      <p class="hint">Every successful tool result the agent received, with its evidence id. Findings cite these ids.</p>
+      <article class="card">
+        <div id="evidence-view" class="evidence-view"><p class="empty">Run an assessment to see its evidence.</p></div>
+      </article>
+    </section>
+
+    <section id="trace">
+      <h2>5 · Tool execution trace</h2>
+      <p class="hint">Each model turn, tool execution, submission check and notice, in order.</p>
+      <article class="card">
+        <div id="trace-view"><p class="empty">Run an assessment to see its trace.</p></div>
+      </article>
+    </section>
+  </main>
+
+  <footer>Local developer tool · synthetic documents only · served to the loopback interface only</footer>
+  <script src="workbench.js"></script>
+</body>
+</html>

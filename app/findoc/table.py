@@ -96,6 +96,15 @@ class ColumnMap:
         return col.x1 if col else 0.0
 
     @property
+    def reference_start(self) -> float | None:
+        """Left edge of the Ref header when the Ref column directly follows the description column:
+        a non-money word ending before it is narration that ran past the midpoint, not a reference."""
+        roles = [c.role for c in self.columns]
+        if "reference" not in roles or roles.index("reference") == 0 or roles[roles.index("reference") - 1] != "description":
+            return None
+        return self.columns[roles.index("reference")].header_x0
+
+    @property
     def money_start(self) -> float:
         """Left edge of the first money header: a non-money word reaching past it sits under a money column."""
         return min(c.header_x0 for c in self.columns if c.role in MONEY_ROLES)
@@ -105,25 +114,51 @@ def is_money_word(text: str) -> bool:
     return bool(_MONEY_WORD.match(text)) and any(ch.isdigit() for ch in text)
 
 
+HEADER_ALTERNATIVE = "/"
+"""Joins alternative names of ONE column (`Narration / Description`, `Ref / Chq No.`, `Withdrawal/Debit`)."""
+
+
+def _role(text: str) -> Role | None:
+    """Vocabulary role of a header text; a trailing dot is ignored (`Chq No.` = `chq no`)."""
+    key = normalize_text(text)
+    return HEADER_VOCABULARY.get(key) or HEADER_VOCABULARY.get(key.rstrip("."))
+
+
+def _name_at(words: tuple[Word, ...], i: int) -> tuple[Role, int] | None:
+    """One column name starting at words[i]: two words, one word, or one word holding alternatives
+    joined by '/' that all name the same role. Returns (role, words consumed)."""
+    for n in (2, 1):
+        if i + n <= len(words) and (role := _role(" ".join(w.text for w in words[i:i + n]))):
+            return role, n
+    parts = [p for p in words[i].text.split(HEADER_ALTERNATIVE) if p]
+    if len(parts) > 1:
+        roles = {_role(p) for p in parts}
+        if len(roles) == 1 and None not in roles:
+            return roles.pop(), 1
+    return None
+
+
 def _header_cells(words: tuple[Word, ...]) -> list[tuple[Role, float, str, float]]:
-    """Greedy left-to-right match of one- or two-word header cells to roles: (role, centre, text, x0)."""
+    """Greedy left-to-right match of header cells to roles: (role, centre, text, x0).
+
+    A cell is a one- or two-word column name, optionally followed by alternatives joined by a
+    separate '/' word (`Narration / Description`, `Ref / Chq No.`). Every alternative must name the
+    SAME role; a '/' between different roles, a dangling '/', or any other stray word rejects the row."""
     cells: list[tuple[Role, float, str, float]] = []
     i = 0
     while i < len(words):
-        matched = False
-        for n in (2, 1):
-            if i + n > len(words):
-                continue
-            text = " ".join(w.text for w in words[i:i + n])
-            role = HEADER_VOCABULARY.get(normalize_text(text))
-            if role:
-                centre = (words[i].x0 + words[i + n - 1].x1) / 2
-                cells.append((role, centre, text, words[i].x0))
-                i += n
-                matched = True
-                break
-        if not matched:
+        first = _name_at(words, i)
+        if first is None:
             return []  # a stray word in the header row: not a header
+        role, end = first[0], i + first[1]
+        while end < len(words) and words[end].text == HEADER_ALTERNATIVE:
+            alternative = _name_at(words, end + 1) if end + 1 < len(words) else None
+            if alternative is None or alternative[0] != role:
+                return []  # `Debit / Credit` is two columns printed as one: not a header we can map
+            end += 1 + alternative[1]
+        text = " ".join(w.text for w in words[i:end])
+        cells.append((role, (words[i].x0 + words[end - 1].x1) / 2, text, words[i].x0))
+        i = end
     return cells
 
 
@@ -184,7 +219,11 @@ def analyse_row(line: Line, cmap: ColumnMap) -> RowCells:
         if centre >= cmap.description_end and role in MONEY_ROLES and is_money_word(word.text):
             row.cells.setdefault(role, []).append(parse_amount(word.text))  # type: ignore[arg-type]
         elif role == "reference":
-            row.reference_words.append(word.text)
+            start = cmap.reference_start
+            if start is not None and word.x1 <= start:
+                row.description_words.append(word.text)  # narration past the midpoint that ends before the Ref header
+            else:
+                row.reference_words.append(word.text)
         elif centre < cmap.description_end:
             row.description_words.append(word.text)
         elif word.text.strip() in EMPTY_CELL:
@@ -226,6 +265,51 @@ def validate_inherited(cmap: ColumnMap, rows: list[Line]) -> str | None:
         if len(values) != 1:
             return f"{row.ref} has {len(values)} value(s) under Balance"
     return None
+
+
+def summary_box(labels: Line, values: Line) -> list[tuple[str, Decimal, str]] | None:
+    """A summary box: a line of balance labels (`OPENING BALANCE | TOTAL CREDITS | ... | CLOSING BALANCE`)
+    directly above a line with one amount under each label. Returns (kind, value, printed text) per label,
+    left to right, or None unless every check holds: at least two distinct balance labels and nothing
+    else on the label line; the next line close below it, holding exactly one money word per label and
+    nothing else; each amount's nearest label (by horizontal centre) is the label in the same position."""
+    segments = labels.text.split(" | ")
+    kinds = [FOOTER_VOCABULARY.get(normalize_text(s)) for s in segments]
+    if len(kinds) < 2 or None in kinds or len(set(kinds)) != len(kinds):
+        return None
+    counts = [len(s.split()) for s in segments]
+    if sum(counts) != len(labels.words) or not values.words:
+        return None
+    height = max(w.y1 - w.y0 for w in labels.words)
+    if not 0 < values.y - labels.y < 3 * height:
+        return None
+    centres, i = [], 0
+    for n in counts:
+        group = labels.words[i:i + n]
+        centres.append((group[0].x0 + group[-1].x1) / 2)
+        i += n
+    amounts = sorted(values.words, key=lambda w: w.x0)
+    if len(amounts) != len(kinds) or not all(is_money_word(w.text) for w in amounts):
+        return None
+    out: list[tuple[str, Decimal, str]] = []
+    for position, word in enumerate(amounts):
+        centre = (word.x0 + word.x1) / 2
+        if min(range(len(centres)), key=lambda j: abs(centres[j] - centre)) != position:
+            return None
+        value = parse_amount(word.text)
+        if value is None:
+            return None
+        out.append((kinds[position], value, word.text))  # type: ignore[arg-type]
+    return out
+
+
+def is_prose(line: Line, cmap: ColumnMap) -> bool:
+    """A money-free text line whose words reach under two or more money columns: a paragraph printed
+    below the table (a disclaimer), never a table row (rows put amounts, not sentences, under those headers)."""
+    if not line.words or any(is_money_word(w.text) for w in line.words):
+        return False
+    under = {r for w in line.words if (r := cmap.role_of(w)) in MONEY_ROLES and (w.x0 + w.x1) / 2 >= cmap.description_end}
+    return len(under) >= 2
 
 
 def footer_kind(text: str) -> str | None:
