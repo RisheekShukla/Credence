@@ -21,22 +21,23 @@ export function WorkflowDiagram() {
 export function SystemDiagram() {
   return (
     <Flow title="System architecture" width={1100} height={470}
-      groups={[{ x: 0, y: 0, w: 210, h: 470, label: "Clients" }, { x: 240, y: 0, w: 560, h: 470, label: "FastAPI service (single worker)" }, { x: 830, y: 0, w: 270, h: 470, label: "Stores and providers" }]}
+      groups={[{ x: 0, y: 0, w: 210, h: 470, label: "Clients" }, { x: 240, y: 0, w: 560, h: 470, label: "FastAPI service · one worker" }, { x: 830, y: 0, w: 270, h: 470, label: "Stores and models" }]}
       nodes={[
         { id: "ui", x: 20, y: 60, title: "Showcase frontend", sub: "React · this site", tone: "ink" },
         { id: "wb", x: 20, y: 160, title: "Workbench", sub: "Developer debugging", tone: "muted" },
+        { id: "eval", x: 20, y: 260, title: "Evaluation runners", sub: "scripts/ · over HTTP", tone: "muted" },
         { id: "fin", x: 260, y: 60, w: 250, title: "Financial documents", sub: "/financial/* · slips, statements, match", tone: "accent" },
-        { id: "ret", x: 260, y: 160, w: 250, title: "Retrieval and RAG", sub: "/retrieval/* · /rag/answer", tone: "accent" },
+        { id: "ret", x: 260, y: 160, w: 250, title: "Retrieval and answers", sub: "/retrieval/* · /rag/answer", tone: "accent" },
         { id: "agent", x: 260, y: 260, w: 250, title: "Agent (LangGraph)", sub: "/agent/assess · bounded tool loop", tone: "violet" },
-        { id: "asm", x: 260, y: 360, w: 250, title: "Persistent assessments", sub: "/agent/assessments · review", tone: "violet" },
-        { id: "gates", x: 540, y: 160, w: 240, title: "Inference gates", sub: "Embedder · reranker · OCR · LLM slots", tone: "muted" },
-        { id: "pg", x: 850, y: 60, w: 230, title: "PostgreSQL + pgvector", sub: "Documents, chunks, outbox, checkpoints", tone: "good" },
-        { id: "es", x: 850, y: 160, w: 230, title: "Elasticsearch", sub: "BM25 index, rebuilt from PostgreSQL", tone: "plain" },
-        { id: "models", x: 850, y: 260, w: 230, title: "Local models", sub: "bge-small · MiniLM cross-encoder", tone: "plain" },
+        { id: "asm", x: 260, y: 360, w: 250, title: "Saved assessments", sub: "/agent/assessments · checkpointed", tone: "violet" },
+        { id: "gates", x: 550, y: 260, w: 230, title: "Bounded gates", sub: "Inference · OCR · LLM slots", tone: "plain" },
+        { id: "pg", x: 850, y: 60, w: 230, title: "PostgreSQL + pgvector", sub: "Source of truth · checkpoints", tone: "good" },
+        { id: "es", x: 850, y: 160, w: 230, title: "Elasticsearch", sub: "BM25 index, rebuilt via outbox", tone: "plain" },
+        { id: "models", x: 850, y: 260, w: 230, title: "Local models + OCR", sub: "bge-small · MiniLM · Tesseract", tone: "plain" },
         { id: "llm", x: 850, y: 360, w: 230, title: "Gemini", sub: "Behind a provider interface", tone: "warn" },
       ]}
-      edges={[{ from: "ui", to: "fin" }, { from: "wb", to: "ret" }, { from: "fin", to: "gates" }, { from: "ret", to: "gates" }, { from: "agent", to: "gates" },
-        { from: "gates", to: "models" }, { from: "gates", to: "llm" }, { from: "ret", to: "es", dashed: true }, { from: "fin", to: "pg", dashed: true }, { from: "asm", to: "agent", side: "v" }]}
+      edges={[{ from: "ui", to: "fin" }, { from: "wb", to: "ret" }, { from: "eval", to: "agent" }, { from: "fin", to: "gates" }, { from: "ret", to: "gates" }, { from: "agent", to: "gates" },
+        { from: "gates", to: "models" }, { from: "gates", to: "llm" }, { from: "ret", to: "pg" }, { from: "ret", to: "es", dashed: true }, { from: "asm", to: "agent", side: "v" }]}
     />
   );
 }

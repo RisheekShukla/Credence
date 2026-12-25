@@ -14,15 +14,14 @@ function ApplicantFinding({ f, open }: { f: Finding; open: (id: string) => void 
     <div className="finding fade-in">
       <div className="meta">
         <span className="fid">{f.id}</span>
-        <Badge tone="info">{f.kind === "conclusion" ? "Conclusion" : "Fact"}</Badge>
-        <Badge>{humanize(f.topic)}</Badge>
+        <Badge>{f.kind === "conclusion" ? "Conclusion" : "Fact"}</Badge>
         {f.salary_outcome && <Status value={f.salary_outcome} />}
       </div>
       <p className="claim">{f.claim}</p>
       {f.values && f.values.length > 0 && (
-        <ul className="values">{f.values.map((v, i) => <li key={i}>{v.evidence} · {v.field} = {typeof v.value === "string" ? v.value : JSON.stringify(v.value)}</li>)}</ul>
+        <ul className="values">{f.values.map((v, i) => <li key={i}><button type="button" className="chip" onClick={() => open(v.evidence)}>{v.evidence}</button><code>{v.field}</code><b>{typeof v.value === "string" ? v.value : JSON.stringify(v.value)}</b></li>)}</ul>
       )}
-      <div className="foot"><span>Evidence</span><Chips ids={f.evidence} open={open} /><span style={{ marginLeft: "auto" }}>values checked against the cited tool result</span></div>
+      <div className="foot"><span>Evidence</span><Chips ids={f.evidence} open={open} />{f.values && f.values.length > 0 && <span style={{ marginLeft: "auto" }}><Icon name="check" size={12} /> figures equal the cited fields</span>}</div>
     </div>
   );
 }
@@ -182,19 +181,19 @@ export function ReportView({ report, header }: { report: AgentReport; header?: R
       )}
       <div className="findings-split">
         <section>
-          <div className="column-head"><h3>Applicant findings</h3><p>What the documents show · cites T evidence</p></div>
+          <div className="column-head"><h3>Applicant findings</h3><p>What the documents show</p></div>
           {applicant.length ? applicant.map((f) => <ApplicantFinding key={f.id} f={f} open={setOpen} />) : <div className="card empty">No applicant findings were kept.</div>}
         </section>
         <section>
-          <div className="column-head"><h3>Policy requirements</h3><p>What the lending policy says · cites P passages</p></div>
+          <div className="column-head"><h3>Policy requirements</h3><p>What the lending policy says, quoted</p></div>
           {policy.length ? policy.map((f) => <RequirementFinding key={f.id} f={f} open={setOpen} />)
             : <div className="card empty">{v.policy_available === false ? "Policy lookup is not available on this server." : "No policy requirements were kept."}</div>}
-          <p className="xsmall muted" style={{ marginTop: 10 }}>Requirements are never compared with the applicant by the system: that judgement belongs to the reviewer.</p>
+          <p className="xsmall muted" style={{ marginTop: 10 }}>A found quote shows the text exists in the policy, not that the requirement reads it correctly. Comparing requirements with the applicant is the reviewer's judgement.</p>
         </section>
       </div>
       {report.open_questions.length > 0 && (
         <div className="card card-pad">
-          <div className="section-title"><Icon name="eye" size={16} /> Open questions for the reviewer</div>
+          <div className="section-title">Open questions for the reviewer</div>
           <ul className="checklist">{report.open_questions.map((q, i) => <li key={i}><span className="icon warn"><Icon name="alert" size={12} stroke={2.4} /></span><div className="grow">{q}</div></li>)}</ul>
         </div>
       )}
@@ -214,7 +213,7 @@ export function ReportView({ report, header }: { report: AgentReport; header?: R
             ))}
           </Disclosure>
         )}
-        <Disclosure title="Technical diagnostics" technical hint={report.model || ""}>
+        <Disclosure title="Diagnostics" technical hint={[report.model, u.prompt_tokens !== undefined ? `${(u.prompt_tokens ?? 0) + (u.output_tokens ?? 0)} tokens` : null].filter(Boolean).join(" · ")}>
           <dl className="kv small">
             <dt>Stopped</dt><dd>{humanize(report.stopped_reason)}</dd>
             <dt>Turns</dt><dd>{l.turns_used} of {l.max_turns}</dd>

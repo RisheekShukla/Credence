@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { ApiError } from "../api/client";
-import { ErrorNotice } from "../ui/components";
+import { ErrorBoundary, ErrorNotice } from "../ui/components";
+import type { BankStatement } from "../api/types";
 import { OriginBadge, StatementCard } from "../demo/Documents";
 import type { DemoCase } from "../data";
 
@@ -25,5 +26,21 @@ describe("rendering", () => {
     render(<StatementCard c={demoCase} statement={{ state: "error", error: new ApiError(500, "internal_error", "Failed.") }} onLoad={() => {}} onUpload={() => {}} />);
     expect(screen.getByRole("alert")).toBeTruthy();
     expect(screen.queryByText("Account holder")).toBeNull();
+  });
+  it("renders a notice, not a crash, when the statement has no coverage block", () => {
+    // What the API returns for a PDF without text: status no_text and coverage null (this used to blank the page).
+    const data = { status: "no_text", coverage: null, transactions: [], unparsed_rows: [], timings_ms: { total: 12 } } as unknown as BankStatement;
+    render(<StatementCard c={null} statement={{ state: "ready", data, origin: { kind: "upload", file: "blank.pdf" }, tookMs: 12, at: 0 }} onLoad={() => {}} onUpload={() => {}} />);
+    expect(screen.getByText("No readable text")).toBeTruthy();
+    expect(screen.queryByText("Account holder")).toBeNull();
+  });
+  it("contains a render failure inside the error boundary", () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const Broken = () => { throw new Error("boom"); };
+    render(<div><p>outside</p><ErrorBoundary inline label="This panel"><Broken /></ErrorBoundary></div>);
+    expect(screen.getByText("outside")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("boom");
+    expect(screen.getByRole("button", { name: /Try again/ })).toBeTruthy();
+    quiet.mockRestore();
   });
 });

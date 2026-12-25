@@ -7,13 +7,13 @@ export interface FlowEdge { from: string; to: string; label?: string; dashed?: b
 export interface FlowGroup { x: number; y: number; w: number; h: number; label: string }
 
 const TONES: Record<NodeTone, { fill: string; stroke: string; title: string; sub: string; tag: string }> = {
-  ink: { fill: "#0b1220", stroke: "#0b1220", title: "#ffffff", sub: "#94a3b8", tag: "#7c9cff" },
-  accent: { fill: "#edf1ff", stroke: "#c9d3f7", title: "#1e2f7a", sub: "#4a5b9c", tag: "#3b5bdb" },
-  good: { fill: "#e9f7f1", stroke: "#b7e4d2", title: "#064e3b", sub: "#3f7d68", tag: "#047857" },
-  violet: { fill: "#f3f0ff", stroke: "#d8cff9", title: "#3b2a85", sub: "#6b5ab0", tag: "#6741d9" },
-  warn: { fill: "#fdf5e6", stroke: "#f3d7a8", title: "#7a4605", sub: "#9a6a2a", tag: "#a15c07" },
-  plain: { fill: "#ffffff", stroke: "#e2e8f0", title: "#0b1220", sub: "#64748b", tag: "#3b5bdb" },
-  muted: { fill: "#f7f8fa", stroke: "#e2e8f0", title: "#334155", sub: "#64748b", tag: "#64748b" },
+  ink: { fill: "#0e1b36", stroke: "#0e1b36", title: "#ffffff", sub: "#aab4cc", tag: "#6fd3c5" },
+  accent: { fill: "#e3f2ef", stroke: "#b9dcd6", title: "#0a4a44", sub: "#3f7a73", tag: "#0d6e66" },
+  good: { fill: "#e8f4ec", stroke: "#bfe0cb", title: "#14532d", sub: "#3f7d5a", tag: "#1f7a44" },
+  violet: { fill: "#efecf8", stroke: "#d3cdea", title: "#3d3176", sub: "#6a5fa6", tag: "#5a4a9c" },
+  warn: { fill: "#fbf1dd", stroke: "#ecd6a8", title: "#6f4104", sub: "#93681f", tag: "#9a5b06" },
+  plain: { fill: "#ffffff", stroke: "#d9d4ca", title: "#0e1b36", sub: "#677086", tag: "#677086" },
+  muted: { fill: "#f4f2ed", stroke: "#e6e2da", title: "#3b4660", sub: "#677086", tag: "#677086" },
 };
 
 const W = 170;
@@ -26,13 +26,13 @@ export function Flow({ width, height, nodes, edges, groups = [], title }: { widt
     <svg className="diagram" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={title} style={{ minWidth: Math.min(width, 640) }}>
       <defs>
         <marker id={marker} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-          <path d="M1 1l8 4-8 4" fill="none" stroke="#94a3b8" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M1 1l8 4-8 4" fill="none" stroke="#8b93a5" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
         </marker>
       </defs>
       {groups.map((g) => (
         <g key={g.label}>
-          <rect x={g.x} y={g.y} width={g.w} height={g.h} rx={16} fill="#fbfcfd" stroke="#e2e8f0" strokeDasharray="4 4" />
-          <text x={g.x + 16} y={g.y + 22} fontSize="11" fontWeight="600" letterSpacing="0.08em" fill="#94a3b8">{g.label.toUpperCase()}</text>
+          <rect x={g.x} y={g.y} width={g.w} height={g.h} rx={16} fill="#fcfbf9" stroke="#e6e2da" />
+          <text x={g.x + 16} y={g.y + 22} fontSize="11" fontWeight="600" letterSpacing="0.08em" fill="#677086">{g.label.toUpperCase()}</text>
         </g>
       ))}
       {edges.map((e, i) => {
@@ -46,8 +46,8 @@ export function Flow({ width, height, nodes, edges, groups = [], title }: { widt
           lx = (x1 + x2) / 2; ly = dip + 10;
           return (
             <g key={i}>
-              <path d={d} fill="none" stroke="#a5b4fc" strokeWidth="1.6" strokeDasharray="5 5" markerEnd={`url(#${marker})`} />
-              {e.label && <text x={lx} y={ly} fontSize="11.5" fill="#4f5fc4" fontWeight="600" textAnchor="middle">{e.label}</text>}
+              <path d={d} fill="none" stroke="#8b93a5" strokeWidth="1.6" strokeDasharray="5 5" markerEnd={`url(#${marker})`} />
+              {e.label && <text x={lx} y={ly} fontSize="11.5" fill="#3b4660" fontWeight="600" textAnchor="middle">{e.label}</text>}
             </g>
           );
         }
@@ -66,8 +66,8 @@ export function Flow({ width, height, nodes, edges, groups = [], title }: { widt
         }
         return (
           <g key={i}>
-            <path d={d} fill="none" stroke="#cbd5e1" strokeWidth="1.6" strokeDasharray={e.dashed ? "5 5" : undefined} markerEnd={`url(#${marker})`} />
-            {e.label && <text x={lx} y={ly} fontSize="11" fill="#64748b" textAnchor={vertical ? "start" : "middle"}>{e.label}</text>}
+            <path d={d} fill="none" stroke="#b3b9c6" strokeWidth="1.6" strokeDasharray={e.dashed ? "5 5" : undefined} markerEnd={`url(#${marker})`} />
+            {e.label && <text x={lx} y={ly} fontSize="11.5" fontWeight="550" fill="#3b4660" textAnchor={vertical ? "start" : "middle"} paintOrder="stroke" stroke="#ffffff" strokeWidth="4" strokeLinejoin="round">{e.label}</text>}
           </g>
         );
       })}
@@ -76,7 +76,7 @@ export function Flow({ width, height, nodes, edges, groups = [], title }: { widt
         const titleY = n.sub ? n.y + n.h / 2 - 3 : n.y + n.h / 2 + 5;
         return (
           <g key={n.id}>
-            <rect x={n.x} y={n.y} width={n.w} height={n.h} rx={12} fill={t.fill} stroke={t.stroke} />
+            <rect x={n.x} y={n.y} width={n.w} height={n.h} rx={10} fill={t.fill} stroke={t.stroke} />
             {n.tag && <text x={n.x + 14} y={n.y + 18} fontSize="10" fontWeight="650" letterSpacing="0.08em" fill={t.tag}>{n.tag.toUpperCase()}</text>}
             <text x={n.x + 14} y={n.tag ? titleY + 6 : titleY} fontSize="13.5" fontWeight="620" fill={t.title}>{n.title}</text>
             {n.sub && <text x={n.x + 14} y={(n.tag ? titleY + 6 : titleY) + 18} fontSize="11.5" fill={t.sub}>{n.sub}</text>}
