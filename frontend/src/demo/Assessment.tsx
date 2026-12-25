@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ApiError } from "../api/client";
 import { createAssessment, listAssessments, reviewAssessment, runAgentOnce } from "../api/endpoints";
 import type { Assessment, AssessmentInput, AssessmentSummary, ServiceStatus } from "../api/types";
-import { Badge, ErrorNotice, Icon, Spinner, Status } from "../ui/components";
+import { Badge, Disclosure, ErrorBoundary, ErrorNotice, Icon, Spinner, Status } from "../ui/components";
 import { dateTime, humanize } from "../ui/format";
 import { ReportView } from "./Report";
 import { OPEN_STATES, type Async, type Session } from "./session";
@@ -11,7 +11,7 @@ import type { AgentReport } from "../api/types";
 const PHASES = [
   { key: "queued", label: "Queued" },
   { key: "running", label: "Agent working" },
-  { key: "awaiting_review", label: "Ready for review" },
+  { key: "awaiting_review", label: "With reviewer" },
   { key: "released", label: "Released" },
 ];
 
@@ -51,6 +51,7 @@ export function AssessmentStage({ session, input, fixture, service, assessment, 
   useEffect(() => setAttest(fixture), [fixture]);
   const llm = service?.llm_configured ?? false;
   const canRun = Boolean(input) && llm && session.question.trim().length > 0;
+  const open = Boolean(session.assessmentId && assessment && OPEN_STATES.has(assessment.status));
 
   const start = async () => {
     if (!input) return;
@@ -70,59 +71,63 @@ export function AssessmentStage({ session, input, fixture, service, assessment, 
   };
 
   return (
-    <div className="stack" style={{ ["--gap" as string]: "20px" }}>
+    <div className="stack" style={{ ["--gap" as string]: "16px" }}>
       <article className="card">
         <header className="card-head">
-          <div><h3>Agent assessment</h3><p>The agent calls deterministic tools over the extracted documents and searches the fictional lending policy. The server checks every finding against the tool results before keeping it.</p></div>
+          <div><h3>Request an evidence report</h3><p>An agent reads the extracted documents through fixed tools and looks up the lending policy. The server keeps only findings whose figures and quotes match their evidence.</p></div>
         </header>
-        <div className="card-body stack" style={{ ["--gap" as string]: "16px" }}>
+        <div className="card-body stack" style={{ ["--gap" as string]: "14px" }}>
           <div>
-            <label className="small muted" htmlFor="question" style={{ display: "block", marginBottom: 6 }}>Question for the agent</label>
+            <label className="small muted" htmlFor="question" style={{ display: "block", marginBottom: 6 }}>Question</label>
             <textarea id="question" className="textarea" maxLength={500} value={session.question} onChange={(e) => onQuestion(e.target.value)} />
           </div>
-          {fixture
-            ? <div className="callout neutral"><Icon name="shield" /><div>These are the project's synthetic fixture documents. Saved assessments store them for up to 30 days, on this machine only.</div></div>
-            : <label className="check"><input type="checkbox" checked={attest} onChange={(e) => setAttest(e.target.checked)} /> I confirm these documents are synthetic (saved assessments store them for up to 30 days).</label>}
-          {!input && <div className="callout warn"><Icon name="alert" /><div>Extract at least one document first.</div></div>}
+          {!fixture && <label className="check"><input type="checkbox" checked={attest} onChange={(e) => setAttest(e.target.checked)} /> These documents are synthetic. A saved assessment stores them on this machine for up to 30 days.</label>}
+          {!input && <div className="callout warn"><Icon name="alert" /><div>Read at least one document in the Documents step first.</div></div>}
           {!llm && <div className="callout warn"><Icon name="alert" /><div>The service has no LLM configured, so the agent cannot run.</div></div>}
-          <div className="row">
-            <button className="btn accent lg" disabled={!canRun || !attest || starting || Boolean(session.assessmentId && assessment && OPEN_STATES.has(assessment.status))} onClick={start}>
-              {starting ? <Spinner /> : <Icon name="spark" size={16} />} Start assessment for review <span className="cost">up to 6 Gemini calls</span>
+          <div className="spread">
+            <button className="btn accent lg" disabled={!canRun || !attest || starting || open} onClick={start}>
+              {starting ? <Spinner /> : <Icon name="spark" size={16} />} Run assessment <span className="cost">up to 6 Gemini calls</span>
             </button>
-            <button className="btn lg" disabled={!canRun || quick.state === "loading"} onClick={quickRun}>
-              {quick.state === "loading" ? <Spinner /> : null} Quick run (not saved) <span className="cost">up to 6 Gemini calls</span>
-            </button>
+            <span className="xsmall muted">Saved for review{fixture ? " · synthetic fixture documents, stored locally for up to 30 days" : ""}</span>
           </div>
           {error !== null && <ErrorNotice error={error} />}
+          <Disclosure title="More options" hint="Run without saving">
+            <div className="spread">
+              <span className="small muted">A quick run returns the same kind of report once. It is not saved and cannot be reviewed.</span>
+              <button className="btn sm" disabled={!canRun || quick.state === "loading"} onClick={quickRun}>
+                {quick.state === "loading" ? <Spinner /> : null} Quick run <span className="cost">up to 6 Gemini calls</span>
+              </button>
+            </div>
+          </Disclosure>
         </div>
       </article>
 
       {session.assessmentId && (
         <article className="card fade-in">
           <header className="card-head">
-            <div><h3>Saved assessment <span className="mono muted" style={{ fontWeight: 500 }}>{session.assessmentId.slice(0, 8)}</span></h3>
-              <p>Runs in the background on the server and survives a restart. You can leave this page.</p></div>
-            {assessment?.status === "awaiting_review" && <button className="btn primary" onClick={onReview}>Go to review <Icon name="arrow" size={16} /></button>}
+            <div><h3>Assessment <span className="mono muted" style={{ fontWeight: 500 }}>{session.assessmentId.slice(0, 8)}</span> <Badge tone="good"><i className="dot" /> Live</Badge></h3>
+              <p>Runs on the server and survives a restart. You can leave this page.</p></div>
+            {assessment?.status === "awaiting_review" && <button className="btn primary" onClick={onReview}>Review this report <Icon name="arrow" size={16} /></button>}
           </header>
           <div className="card-body stack" style={{ ["--gap" as string]: "18px" }}>
-            {assessment ? <Progress status={assessment.status} /> : <div className="row small muted"><Spinner /> Loading…</div>}
+            {assessment ? <Progress status={assessment.status} /> : assessmentError === null && <div className="row small muted"><Spinner /> Loading…</div>}
             {assessmentError !== null && <ErrorNotice error={assessmentError} />}
             {assessment && OPEN_STATES.has(assessment.status) && (
-              <div className="row small muted"><Spinner /> {assessment.status === "resuming" ? "Applying the reviewer's comment and revising the report…" : "The agent is reading the documents and the policy. The steps appear when the report is ready."}</div>
+              <div className="row small muted"><Spinner /> {assessment.status === "resuming" ? "Applying the reviewer's comment and revising the report…" : "The agent is reading the documents and the policy. The report appears here when it is ready."}</div>
             )}
             {assessment?.status === "failed" && <div className="callout bad"><Icon name="alert" /><div><strong>The background run failed</strong><div className="mono xsmall">{assessment.error_code}</div></div></div>}
-            {assessment?.report && <ReportView report={assessment.report} />}
+            {assessment?.report && <ErrorBoundary inline label="The report"><ReportView report={assessment.report} /></ErrorBoundary>}
           </div>
         </article>
       )}
 
       {quick.state !== "idle" && (
         <article className="card fade-in">
-          <header className="card-head"><div><h3>Quick run</h3><p>Shown once, not saved, no review.</p></div></header>
+          <header className="card-head"><div><h3>Quick run <Badge tone="good"><i className="dot" /> Live</Badge></h3><p>Shown once. Not saved, no review.</p></div></header>
           <div className="card-body">
             {quick.state === "loading" && <div className="row small muted"><Spinner /> The agent is working (up to 6 model turns)…</div>}
             {quick.state === "error" && <ErrorNotice error={quick.error} />}
-            {quick.state === "ready" && <ReportView report={quick.data} />}
+            {quick.state === "ready" && <ErrorBoundary inline label="The report"><ReportView report={quick.data} /></ErrorBoundary>}
           </div>
         </article>
       )}
@@ -161,90 +166,88 @@ export function ReviewStage({ currentId, assessment, error, refresh, onOpen, set
 
   const a = assessment;
   const canReview = a?.status === "awaiting_review";
+  const atLimit = a ? a.revisions >= a.max_revisions : false;
   return (
-    <div className="stack" style={{ ["--gap" as string]: "20px" }}>
-      {!currentId && <div className="card empty"><h4>No assessment selected</h4>Start one in the Assessment step, or open a saved one below.</div>}
+    <div className="stack" style={{ ["--gap" as string]: "16px" }}>
+      {!currentId && <div className="card empty"><h4>No assessment open</h4>Run one in the Assessment step, or open a saved one below.</div>}
       {error !== null && <ErrorNotice error={error} onRetry={refresh} />}
+      {currentId && !a && error === null && <div className="card card-pad row small muted"><Spinner /> Loading the assessment…</div>}
       {a && (
         <>
-          <article className="card fade-in">
-            <header className="card-head">
-              <div><h3>Assessment <span className="mono muted" style={{ fontWeight: 500 }}>{a.assessment_id.slice(0, 8)}</span></h3>
-                <p>Report {a.report_version ? `v${a.report_version}` : "—"} · revisions {a.revisions} of {a.max_revisions} · stored until {dateTime(a.expires_at)}</p></div>
+          <div className="card card-pad fade-in">
+            <div className="spread" style={{ marginBottom: 14 }}>
+              <div><h3 style={{ fontSize: 16 }}>Assessment <span className="mono muted" style={{ fontWeight: 500 }}>{a.assessment_id.slice(0, 8)}</span></h3>
+                <p className="small muted">Report {a.report_version ? `v${a.report_version}` : "not ready"} · {a.revisions} of {a.max_revisions} revisions used · kept until {dateTime(a.expires_at)}</p></div>
               <Status value={a.status} dot />
-            </header>
-            <div className="card-body stack" style={{ ["--gap" as string]: "18px" }}>
-              <Progress status={a.status} />
-              {OPEN_STATES.has(a.status) && <div className="row small muted"><Spinner /> {a.status === "resuming" ? "The agent is revising the report with your comment…" : "The agent is still working…"}</div>}
-              {a.status === "released" && <div className="callout info"><Icon name="check" /><div><strong>Report released{a.released_at ? ` · ${dateTime(a.released_at)}` : ""}</strong><div>The evidence report is filed for the case. Credence does not decide the loan; that decision stays with people.</div></div></div>}
-              {canReview && (
-                <div className="review-box">
-                  <div className="spread" style={{ marginBottom: 14 }}>
-                    <h4 style={{ fontSize: 15 }}>Your review of report v{a.report_version}</h4>
-                    <span className="xsmall muted">Neither choice approves or rejects the loan.</span>
-                  </div>
-                  <div className="grid g2" style={{ gap: 14 }}>
-                    <div><label htmlFor="reviewer">Reviewer</label><input id="reviewer" className="input" maxLength={80} value={reviewer} onChange={(e) => setReviewer(e.target.value)} placeholder="Name or initials (not authenticated)" /></div>
-                    <div />
-                  </div>
-                  <div style={{ marginTop: 14 }}>
-                    <label htmlFor="comment">Comment for the agent <span className="faint">(needed for a revision)</span></label>
-                    <textarea id="comment" className="textarea" maxLength={1000} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="What should the revised report address?" />
-                  </div>
-                  <div className="row" style={{ marginTop: 16 }}>
-                    <button className="btn primary" disabled={!reviewer.trim() || sending !== null} onClick={() => send("release")}>{sending === "release" ? <Spinner /> : <Icon name="check" size={16} />} Release report <span className="cost">No model call</span></button>
-                    <button className="btn" disabled={!reviewer.trim() || !comment.trim() || sending !== null || a.revisions >= a.max_revisions} onClick={() => send("revise")}
-                      title={a.revisions >= a.max_revisions ? "The revision limit is reached" : undefined}>
-                      {sending === "revise" ? <Spinner /> : <Icon name="refresh" size={15} />} Request revision <span className="cost">up to 3 more turns</span>
-                    </button>
-                  </div>
-                  {conflict && <div className="callout warn" style={{ marginTop: 12 }}><Icon name="alert" /><div>Someone else acted on this version first. The assessment has been reloaded.</div></div>}
-                  {sendError !== null && !conflict && <div style={{ marginTop: 12 }}><ErrorNotice error={sendError} /></div>}
-                </div>
-              )}
-              {a.reviews.length > 0 && (
-                <div>
-                  <div className="section-title">Review history</div>
-                  <ul className="history">{a.reviews.map((r, i) => (
-                    <li key={i}>
-                      <Badge tone={r.decision === "release" ? "good" : "violet"}>{r.decision === "release" ? "Released" : "Revision"}</Badge>
-                      <div style={{ flex: 1 }}>
-                        <div><b>{r.reviewer}</b> on report v{r.report_version} <span className="xsmall muted">· {dateTime(r.created_at)}</span></div>
-                        {r.comment && <div className="small" style={{ marginTop: 2 }}>“{r.comment}”</div>}
-                      </div>
-                      {r.decision === "revise" && (r.applied_at ? <span className="xsmall muted">applied {dateTime(r.applied_at)}</span> : <Badge tone="warn">pending</Badge>)}
-                    </li>
-                  ))}</ul>
-                </div>
-              )}
-              {a.note && <p className="xsmall muted">{a.note}</p>}
             </div>
-          </article>
-          {a.report && (
-            <article className="card"><header className="card-head"><div><h3>Report v{a.report_version}</h3><p>The evidence report the reviewer is releasing or revising.</p></div></header>
-              <div className="card-body"><ReportView report={a.report} /></div></article>
-          )}
+            <Progress status={a.status} />
+            {OPEN_STATES.has(a.status) && <div className="row small muted" style={{ marginTop: 14 }}><Spinner /> {a.status === "resuming" ? "The agent is revising the report with the reviewer's comment…" : "The agent is still working…"}</div>}
+            {a.status === "failed" && <div className="callout bad" style={{ marginTop: 14 }}><Icon name="alert" /><div><strong>The background run failed</strong><div className="mono xsmall">{a.error_code}</div></div></div>}
+          </div>
+          <div className="review-layout">
+            <div>
+              {a.report
+                ? <ErrorBoundary inline label="The report"><ReportView report={a.report} /></ErrorBoundary>
+                : <div className="card empty">The report is not ready yet.</div>}
+            </div>
+            <aside className="reviewer">
+              <header><h3>Reviewer actions</h3><p>Releasing files the evidence report. It does not approve or reject the loan.</p></header>
+              <div className="body stack" style={{ ["--gap" as string]: "14px" }}>
+                {a.status === "released" && <div className="callout info"><Icon name="check" /><div><strong>Released{a.released_at ? ` · ${dateTime(a.released_at)}` : ""}</strong><div>The report is filed. The lending decision stays with people.</div></div></div>}
+                {canReview && (
+                  <div>
+                    <label htmlFor="reviewer">Your name <span className="faint">(recorded, not authenticated)</span></label>
+                    <input id="reviewer" className="input" maxLength={80} value={reviewer} onChange={(e) => setReviewer(e.target.value)} placeholder="Name or initials" />
+                    <label htmlFor="comment" style={{ marginTop: 12 }}>Comment <span className="faint">(required to request a revision)</span></label>
+                    <textarea id="comment" className="textarea" maxLength={1000} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="What should the revised report address?" />
+                    <div className="actions">
+                      <button className="btn primary" disabled={!reviewer.trim() || sending !== null} onClick={() => send("release")}>
+                        <span className="row" style={{ gap: 8 }}>{sending === "release" ? <Spinner /> : <Icon name="check" size={16} />} Release report v{a.report_version}</span><span className="cost">no model call</span>
+                      </button>
+                      <button className="btn" disabled={!reviewer.trim() || !comment.trim() || sending !== null || atLimit} onClick={() => send("revise")}>
+                        <span className="row" style={{ gap: 8 }}>{sending === "revise" ? <Spinner /> : <Icon name="refresh" size={15} />} Request revision</span><span className="cost">up to 3 Gemini calls</span>
+                      </button>
+                    </div>
+                    {atLimit && <p className="xsmall muted" style={{ marginTop: 8 }}>The revision limit is reached. The report can only be released.</p>}
+                    {conflict && <div className="callout warn" style={{ marginTop: 12 }}><Icon name="alert" /><div>Someone else acted on this version first. The assessment has been reloaded.</div></div>}
+                    {sendError !== null && !conflict && <div style={{ marginTop: 12 }}><ErrorNotice error={sendError} /></div>}
+                  </div>
+                )}
+                {!canReview && a.status !== "released" && <p className="small muted">Actions become available when the report is ready for review.</p>}
+                {a.reviews.length > 0 && (
+                  <div>
+                    <div className="section-title">History</div>
+                    <ul className="history">{a.reviews.map((r, i) => (
+                      <li key={i}>
+                        <div className="row" style={{ gap: 6 }}><Badge tone={r.decision === "release" ? "good" : "violet"}>{r.decision === "release" ? "Released" : "Revision requested"}</Badge><span className="xsmall muted">report v{r.report_version}</span>
+                          {r.decision === "revise" && (r.applied_at ? <span className="xsmall muted">· applied</span> : <Badge tone="warn">pending</Badge>)}</div>
+                        <div style={{ marginTop: 4 }}><b>{r.reviewer}</b> <span className="xsmall muted">· {dateTime(r.created_at)}</span></div>
+                        {r.comment && <div className="muted" style={{ marginTop: 2 }}>“{r.comment}”</div>}
+                      </li>
+                    ))}</ul>
+                  </div>
+                )}
+              </div>
+            </aside>
+          </div>
         </>
       )}
-      <article className="card">
-        <header className="card-head"><div><h3>Saved assessments</h3><p>Every stored assessment on this server, newest first.</p></div><button className="btn sm" onClick={loadList}><Icon name="refresh" size={14} /> Refresh</button></header>
-        <div className="card-body">
-          {listError !== null && <ErrorNotice error={listError} />}
-          {list && list.length === 0 && <p className="muted small">None yet.</p>}
-          {list && list.length > 0 && (
-            <div className="table-wrap"><table>
-              <thead><tr><th>Assessment</th><th>Status</th><th className="num">Report</th><th className="num">Revisions</th><th>Created</th><th /></tr></thead>
-              <tbody>{list.map((s) => (
-                <tr key={s.assessment_id} className={s.assessment_id === currentId ? "flag" : ""}>
-                  <td className="mono">{s.assessment_id.slice(0, 8)}</td><td><Status value={s.status} /></td>
-                  <td className="num">{s.report_version ? `v${s.report_version}` : "—"}</td><td className="num">{s.revisions}</td><td>{dateTime(s.created_at)}</td>
-                  <td className="num"><button className="btn sm ghost" onClick={() => onOpen(s.assessment_id)}>Open</button></td>
-                </tr>
-              ))}</tbody>
-            </table></div>
-          )}
-        </div>
-      </article>
+      <Disclosure title="Saved assessments" hint={list ? `${list.length} on this server` : ""} defaultOpen={!currentId}>
+        {listError !== null && <ErrorNotice error={listError} onRetry={loadList} />}
+        {list && list.length === 0 && <p className="muted small">None yet.</p>}
+        {list && list.length > 0 && (
+          <div className="table-wrap"><table>
+            <thead><tr><th>Assessment</th><th>Status</th><th className="num">Report</th><th className="num">Revisions</th><th>Created</th><th /></tr></thead>
+            <tbody>{list.map((s) => (
+              <tr key={s.assessment_id} className={s.assessment_id === currentId ? "hit" : ""}>
+                <td className="mono">{s.assessment_id.slice(0, 8)}</td><td><Status value={s.status} /></td>
+                <td className="num">{s.report_version ? `v${s.report_version}` : "—"}</td><td className="num">{s.revisions}</td><td style={{ whiteSpace: "nowrap" }}>{dateTime(s.created_at)}</td>
+                <td className="num"><button className="btn sm ghost" onClick={() => onOpen(s.assessment_id)}>Open</button></td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </Disclosure>
     </div>
   );
 }

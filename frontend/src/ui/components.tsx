@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { Component, useEffect, type ErrorInfo, type ReactNode } from "react";
 import { humanize, toneOf, type Tone } from "./format";
 import { ApiError } from "../api/client";
 
@@ -41,9 +41,9 @@ export function Icon({ name, size = 18, stroke = 1.8, className }: { name: IconN
 export function Logo({ size = 28 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="8" fill="#0b1220" />
-      <path d="M21.5 11.2a7 7 0 1 0 0 9.6" fill="none" stroke="#7c9cff" strokeWidth="3" strokeLinecap="round" />
-      <circle cx="22" cy="16" r="1.8" fill="#7c9cff" />
+      <rect width="32" height="32" rx="8" fill="#0e1b36" />
+      <path d="M21.5 11.2a7 7 0 1 0 0 9.6" fill="none" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" />
+      <circle cx="22" cy="16" r="2" fill="#3fc1b0" />
     </svg>
   );
 }
@@ -96,11 +96,11 @@ export function ErrorNotice({ error, onRetry }: { error: unknown; onRetry?: () =
   );
 }
 
-export function Field({ label, children, large }: { label: string; children: ReactNode; large?: boolean }) {
+export function Field({ label, children, total, source }: { label: string; children: ReactNode; total?: boolean; source?: string | null }) {
   return (
-    <div className="field">
-      <div className="label">{label}</div>
-      <div className={`value${large ? " lg" : ""}`}>{children}</div>
+    <div className={`field${total ? " total" : ""}`}>
+      <div className="label"><span>{label}</span>{source && <code title="The line of the document this value was read from">{source}</code>}</div>
+      <div className="value">{children}</div>
     </div>
   );
 }
@@ -122,4 +122,26 @@ export function useEscape(handler: () => void) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [handler]);
+}
+
+/** Keeps a rendering failure inside one view: the rest of the page stays usable and the error is shown, not hidden. */
+export class ErrorBoundary extends Component<{ children: ReactNode; inline?: boolean; label?: string }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+  static getDerivedStateFromError(error: Error) { return { error }; }
+  componentDidCatch(error: Error, info: ErrorInfo) { console.error("View failed to render", error, info.componentStack); }
+  render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    return (
+      <div className={`crash${this.props.inline ? " inline" : ""}`} role="alert">
+        <h2>{this.props.label || "This view"} could not be displayed</h2>
+        <p>The data was received, but showing it failed. Nothing was changed on the server.</p>
+        <pre>{error.message}</pre>
+        <div className="row" style={{ justifyContent: this.props.inline ? "flex-start" : "center" }}>
+          <button className="btn" onClick={() => this.setState({ error: null })}>Try again</button>
+          <button className="btn ghost" onClick={() => window.location.reload()}>Reload the page</button>
+        </div>
+      </div>
+    );
+  }
 }

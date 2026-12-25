@@ -38,8 +38,8 @@ export interface Generation {
 
 export interface SalarySlip {
   filename: string;
-  status: string; // extracted | extracted_with_issues | not_a_salary_slip
-  document_type: string;
+  status: string; // extracted | extracted_with_issues | not_a_salary_slip | no_text
+  document_type: string | null;
   document_type_reason: string | null;
   document: DocumentInfo;
   fields: Record<string, SlipField>;
@@ -63,7 +63,7 @@ export interface MonthTotals { transactions: number; credits: number; debits: nu
 
 export interface BankStatement {
   filename: string;
-  status: string; // extracted | partial | ...
+  status: string; // extracted | extracted_with_issues | partial | not_a_bank_statement | no_text
   unfinished: { stage: string; detail: string }[];
   document: DocumentInfo;
   layout: string | null;
@@ -72,10 +72,11 @@ export interface BankStatement {
   currency: string | null;
   fields: Record<string, { value: string | null; ref: string | null } | null>;
   transactions: Transaction[];
+  /** null when the document was not read as a statement (status not_a_bank_statement or no_text). */
   coverage: {
     pages_read: number; transactions_ok: number; transactions_ambiguous: number;
     unparsed_rows: unknown[]; suspected_skipped_rows: number; completeness: string; reasons: string[]; note: string;
-  };
+  } | null;
   reconciliation: {
     consistent: boolean; note: string;
     global_check: { result: string; opening: Decimal | null; total_credits: Decimal | null; total_debits: Decimal | null; computed_closing: Decimal | null; reported_closing: Decimal | null; difference: Decimal | null; reason: string | null };

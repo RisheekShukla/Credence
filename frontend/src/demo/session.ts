@@ -8,7 +8,7 @@ import { loadCasePdf, loadRecordedSlip, type DemoCase, type RecordedMeta } from 
 export type Origin =
   | { kind: "recorded"; meta: RecordedMeta }
   | { kind: "live"; variant: string; file: string }
-  | { kind: "upload"; file: string };
+  | { kind: "upload"; file: string; /** object URL of the uploaded PDF, for the preview only */ preview?: string };
 
 export type Async<T> =
   | { state: "idle" }
