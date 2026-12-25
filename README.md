@@ -55,6 +55,18 @@ Interactive docs: http://127.0.0.1:8000/docs
 curl -F "file=@sample.pdf;type=application/pdf" http://127.0.0.1:8000/documents/extract
 ```
 
+### Showcase frontend (`frontend/`)
+
+A React + TypeScript site (overview, guided demo over the six synthetic salary-verification cases, engineering page with the committed benchmark numbers). It calls only the existing API, through the Vite dev-server proxy (`/api/*` → `127.0.0.1:8016`, prefix stripped; `/playground`, `/docs`, `/openapi.json` passed through), so the backend needs no CORS change and still sees a loopback peer. The Workbench stays the developer interface.
+
+```bash
+OCR_TESSDATA_PATH="$(pwd)/.venv/tessdata" uvicorn app.main:app --port 8016   # backend for the site
+cd frontend && npm install && npm run dev                                     # http://127.0.0.1:5173
+npm test            # Vitest (formatting, API client errors, rendering); npm run build = tsc + vite build
+```
+
+`npm run dev|build|test` first runs `scripts/prepare.mjs`, which copies the committed case PDFs and the recorded salary-slip responses (HTTP 200 rows of `benchmarks/salary_slips/*/results.json`, with their source file and commit) into `public/cases/`, and reads the benchmark summaries into `src/generated/` (both git-ignored). A recorded slip is always badged "Recorded run"; live processing is a separate button that shows its cost ("1 Gemini call", "up to 6 Gemini calls"). Statement extraction and the salary-credit match are deterministic and run automatically; nothing that calls Gemini runs without a click. Errors show the server's code and message, never substitute data. On Windows run npm from a path with an upper-case drive letter (`C:\...`): from `c:\...` Vitest loads itself twice and every test file fails with `Cannot read properties of undefined (reading 'config')`. `tests/test_frontend_contract.py` checks that each endpoint the site calls exists in OpenAPI with its method and that the sources contain no HTML sinks.
+
 ## Test
 
 ```bash
