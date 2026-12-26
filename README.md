@@ -16,7 +16,7 @@ Reads salary slips and bank statements, reconciles the figures in code, and has 
 
 </div>
 
-> **Scope.** Credence is an engineering project built on fictional lending policies and synthetic documents. It prepares evidence; it never approves, rejects or scores a loan. The service itself is not deployed and has no users; the [live demo](https://credence-di.vercel.app/) is a static copy of the interface that shows recorded runs.
+> **Scope.** Credence is an engineering project built on fictional lending policies and synthetic documents. It prepares evidence; it never approves, rejects or scores a loan. The [live demo](https://credence-di.vercel.app/) is a static copy of the interface that shows recorded runs.
 
 https://github.com/user-attachments/assets/3916c397-a0e4-4df8-b2da-44298965c945
 
