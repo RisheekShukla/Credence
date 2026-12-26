@@ -17,6 +17,10 @@ Reads salary slips and bank statements, reconciles the figures in code, and has 
 
 > **Scope.** Credence is an engineering project built on fictional lending policies and synthetic documents. It prepares evidence; it never approves, rejects or scores a loan. It is not deployed and has no users.
 
+[![Watch the narrated walkthrough](docs/assets/credence-intro-poster.jpg)](docs/assets/credence-intro.mp4)
+
+**[Watch the walkthrough (2 min 40 s, with narration)](docs/assets/credence-intro.mp4)**: a narrated tour of the running application on synthetic cases, from the source PDFs to a released evidence report, with highlights on what each step checks. Recorded from the real UI with no model calls (a recorded extraction and previously saved assessments); the voice is synthesized.
+
 ![Credence overview page](docs/assets/overview.png)
 
 ## Product preview
