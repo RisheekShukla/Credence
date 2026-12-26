@@ -3,6 +3,10 @@
 //   public/cases/*.pdf              the synthetic PDFs of the demo cases (copied from data/synthetic)
 //   public/cases/recorded/<slip>.json   real salary-slip extraction responses recorded by the
 //                                   committed benchmark run (HTTP 200 only), with their provenance
+//   public/cases/recorded/{statements,matches,assessments}/*.json
+//                                   real responses recorded by scripts/record_showcase.py for the hosted,
+//                                   static showcase build (benchmarks/showcase/<run>/, with its manifest)
+//   public/media/*                  the intro video and its poster (docs/assets)
 //   src/generated/cases.json        case manifest (data/synthetic/salary_verification/cases.json)
 //   src/generated/benchmarks.json   headline numbers read from benchmarks/*/results.json
 //
@@ -17,6 +21,9 @@ const REPO = join(FRONTEND, "..");
 const OUT_CASES = join(FRONTEND, "public", "cases");
 const OUT_RECORDED = join(OUT_CASES, "recorded");
 const OUT_GEN = join(FRONTEND, "src", "generated");
+const OUT_MEDIA = join(FRONTEND, "public", "media");
+// The committed recording the static showcase build shows. Change it only together with a new recording.
+const SHOWCASE_RUN = "showcase-2026-12-26";
 
 const read = (p) => JSON.parse(readFileSync(p, "utf-8"));
 const rel = (p) => relative(REPO, p).replaceAll("\\", "/");
@@ -25,7 +32,10 @@ function need(p) {
   return p;
 }
 
-for (const d of [OUT_CASES, OUT_RECORDED, OUT_GEN]) mkdirSync(d, { recursive: true });
+for (const d of [OUT_CASES, OUT_RECORDED, OUT_GEN, OUT_MEDIA, ...["statements", "matches", "assessments"].map((k) => join(OUT_RECORDED, k))]) mkdirSync(d, { recursive: true });
+
+// ───────────── intro video ─────────────
+for (const name of ["credence-intro.mp4", "credence-intro-poster.jpg"]) copyFileSync(need(join(REPO, "docs/assets", name)), join(OUT_MEDIA, name));
 
 // ───────────── demo cases ─────────────
 const casesFile = need(join(REPO, "data/synthetic/salary_verification/cases.json"));
@@ -61,6 +71,32 @@ function recordedSlip(slip) {
   return null;
 }
 
+// Recorded statement, match and assessment responses of the showcase run.
+const showcaseDir = join(REPO, "benchmarks/showcase", SHOWCASE_RUN);
+const showcase = read(need(join(showcaseDir, "manifest.json")));
+const runOf = (step, has) => [...showcase.runs].reverse().find((r) => r.step === step && (!has || has(r)));
+function recordedFile(file, run, extra = {}) {
+  const src = need(join(showcaseDir, file));
+  copyFileSync(src, join(OUT_RECORDED, file));
+  return {
+    variant: "native", source: rel(src), label: showcase.label, commit: String(run.commit).slice(0, 7),
+    recorded_at: run.at_utc, model: null, url: `/cases/recorded/${file}`, ...extra,
+  };
+}
+function recordedCase(id) {
+  const e = showcase.cases[id];
+  if (!e || !e.statement_file || !e.match_file) throw new Error(`showcase run ${SHOWCASE_RUN} has no statement/match for ${id}`);
+  const det = runOf("deterministic", (r) => r.cases.includes(id));
+  const out = { statement: recordedFile(e.statement_file, det), match: recordedFile(e.match_file, det), assessment: null };
+  if (e.assessment_file) {
+    const a = read(join(showcaseDir, e.assessment_file));
+    const run = runOf("assessments", (r) => r.recorded.includes(id)) || runOf("adopt", (r) => r.case === id);
+    const { report, reviews, note, max_revisions, ...summary } = a;
+    out.assessment = recordedFile(e.assessment_file, run, { recorded_at: a.created_at, model: e.assessment_model ?? null, turns: e.assessment_turns, summary });
+  }
+  return out;
+}
+
 const manifest = read(casesFile);
 const cases = [];
 const copied = new Set();
@@ -81,11 +117,14 @@ for (const c of manifest.cases) {
     writeFileSync(join(OUT_RECORDED, `${c.slip}.json`), JSON.stringify({ ...meta, body }));
     recorded = { ...meta, url: `/cases/recorded/${c.slip}.json` };
   }
+  const shown = recordedCase(c.id);
   cases.push({
     id: c.id,
     title: c.title,
     slip: { id: c.slip, files: slipFiles, recorded },
-    statement: { id: c.statement, files: statementFiles },
+    statement: { id: c.statement, files: statementFiles, recorded: shown.statement },
+    match_recorded: shown.match,
+    assessment_recorded: shown.assessment,
     days_before: c.days_before ?? null,
     days_after: c.days_after ?? null,
     expected_outcome: c.expect ? c.expect.outcome : null,
@@ -174,4 +213,4 @@ const benchmarks = {
 };
 writeFileSync(join(OUT_GEN, "benchmarks.json"), JSON.stringify(benchmarks, null, 2));
 
-console.log(`prepare: ${cases.length} cases, ${copied.size} PDFs, ${cases.filter((c) => c.slip.recorded).length} recorded slips, benchmarks from 4 runs`);
+console.log(`prepare: ${cases.length} cases, ${copied.size} PDFs, ${cases.filter((c) => c.slip.recorded).length} recorded slips, ${cases.filter((c) => c.assessment_recorded).length} recorded assessments (${SHOWCASE_RUN}), benchmarks from 4 runs`);

@@ -1,0 +1,808 @@
+{
+ "assessment_id": "1bdeb5a6-a10f-49e5-9946-606d1ddb2168",
+ "status": "awaiting_review",
+ "version": 3,
+ "report_version": 1,
+ "revisions": 0,
+ "attempts": 0,
+ "error_code": null,
+ "created_at": "2026-12-26T08:00:54.585556+00:00",
+ "updated_at": "2026-12-26T08:01:04.594896+00:00",
+ "released_at": null,
+ "expires_at": "2027-01-25T08:00:54.585556+00:00",
+ "max_revisions": 2,
+ "report": {
+  "status": "completed",
+  "stopped_reason": "completed",
+  "error_code": null,
+  "findings": [
+   {
+    "id": "F1",
+    "claim": "The salary credit match outcome is inconclusive.",
+    "topic": "salary_credit",
+    "evidence": [
+     "T1"
+    ],
+    "salary_outcome": "inconclusive",
+    "kind": "conclusion",
+    "values": [
+     {
+      "field": "window.start",
+      "value": "2025-12-26",
+      "evidence": "T1"
+     },
+     {
+      "field": "window.end",
+      "value": "2026-01-15",
+      "evidence": "T1"
+     }
+    ],
+    "quote": null,
+    "quote_check": null,
+    "interpretation": null,
+    "source": null
+   },
+   {
+    "id": "F2",
+    "claim": "The salary slip shows a net salary of 20340.00 INR for the pay period 2025-12.",
+    "topic": "salary_credit",
+    "evidence": [
+     "T1"
+    ],
+    "salary_outcome": null,
+    "kind": "fact",
+    "values": [
+     {
+      "field": "slip.net_salary",
+      "value": "20340.00",
+      "evidence": "T1"
+     },
+     {
+      "field": "slip.pay_period",
+      "value": "2025-12",
+      "evidence": "T1"
+     }
+    ],
+    "quote": null,
+    "quote_check": null,
+    "interpretation": null,
+    "source": null
+   },
+   {
+    "id": "F3",
+    "claim": "The bank statement records a credit of 20340.00 INR on 2025-12-01 with description NEFT CR/SUNDARAM DENTAL CLINIC/SALARY NOV.",
+    "topic": "transactions",
+    "evidence": [
+     "T3"
+    ],
+    "salary_outcome": null,
+    "kind": "fact",
+    "values": [
+     {
+      "field": "transactions.0.credit",
+      "value": "20340.00",
+      "evidence": "T3"
+     },
+     {
+      "field": "transactions.0.date",
+      "value": "2025-12-01",
+      "evidence": "T3"
+     }
+    ],
+    "quote": null,
+    "quote_check": null,
+    "interpretation": null,
+    "source": null
+   },
+   {
+    "id": "F4",
+    "claim": "The bank statement extraction status is extracted_with_issues with partial extraction coverage and an incomplete window coverage status.",
+    "topic": "data_gap",
+    "evidence": [
+     "T1",
+     "T2"
+    ],
+    "salary_outcome": null,
+    "kind": "fact",
+    "values": [
+     {
+      "field": "window_coverage.status",
+      "value": "incomplete",
+      "evidence": "T1"
+     },
+     {
+      "field": "statement.extraction_status",
+      "value": "extracted_with_issues",
+      "evidence": "T2"
+     }
+    ],
+    "quote": null,
+    "quote_check": null,
+    "interpretation": null,
+    "source": null
+   },
+   {
+    "id": "F5",
+    "claim": "The lending policy requires three most recent monthly payslips, bank statements for the same three months showing salary credits, and an annual tax statement or employment letter.",
+    "topic": "policy",
+    "evidence": [
+     "P1"
+    ],
+    "salary_outcome": null,
+    "kind": "requirement",
+    "values": [],
+    "quote": "A salaried applicant must provide the three most recent monthly payslips, bank statements for the same three months showing the salary credits, and either the latest annual tax statement or an employment letter on company letterhead dated within 30 days.",
+    "quote_check": "found_in_source",
+    "interpretation": "not_verified",
+    "source": {
+     "pages": {
+      "end": 1,
+      "start": 1
+     },
+     "section": "2.2 Salaried Income Documentation",
+     "chunk_id": "0a391409-8579-4776-8633-a70398b71bb5",
+     "document": {
+      "id": "2a86d90d-bbfb-4919-b35e-020256c4b70c",
+      "filename": "02_income_verification_standards.pdf"
+     },
+     "evidence": "P1",
+     "chunk_index": 2
+    }
+   }
+  ],
+  "dropped_findings": [],
+  "open_questions": [
+   "Does the credit on 2025-12-01 correspond to the declared salary despite the inconclusive automated match outcome and partial statement coverage?",
+   "Are there additional payslips and bank statements available to satisfy the three-month requirement under section 2.2?",
+   "Does the applicant satisfy the minimum net monthly income threshold of Rs 25,000 under section 1.4?"
+  ],
+  "salary_credit_match": {
+   "outcome": "inconclusive",
+   "reasons": [
+    "no_candidate_in_covered_part_of_window"
+   ],
+   "provenance": {
+    "salary_slip": "caller_submitted",
+    "bank_statement": "caller_submitted",
+    "independently_verified": false,
+    "note": "Both extraction results were submitted by the caller. This service did not read the documents; it checked the submission's shape and internal consistency only, so a consistently edited submission cannot be detected. Treat every outcome as consistency between the submitted extractions, not proof that the salary was paid."
+   },
+   "window": {
+    "anchor": "2025-12-31",
+    "start": "2025-12-26",
+    "end": "2026-01-15",
+    "days_before": 5,
+    "days_after": 15
+   },
+   "window_coverage": {
+    "status": "incomplete",
+    "reasons": [
+     "unreadable_rows_in_window: 1"
+    ],
+    "statement_start": "2025-12-01",
+    "statement_end": "2026-01-31",
+    "period_source": "printed",
+    "unreadable_in_window": [
+     {
+      "ref": "p1:L12",
+      "kind": "ambiguous_transaction",
+      "detail": "unreadable cell(s): '2O,340.00' under credit; no debit or credit"
+     }
+    ]
+   },
+   "salary_slip": {
+    "employee_name": "Meera Joseph",
+    "employer_name": "Sundaram Dental Clinic",
+    "pay_period": "2025-12",
+    "net_salary": "20340.00",
+    "gross_salary": "22500.00",
+    "currency": "INR"
+   },
+   "statement": {
+    "account_holder": "Meera Joseph",
+    "period_start": "2025-12-01",
+    "period_end": "2026-01-31",
+    "currency": "INR",
+    "status": "extracted_with_issues",
+    "completeness": "partial"
+   },
+   "identity": {
+    "verified": false,
+    "name_comparison": "same",
+    "employee_name": "Meera Joseph",
+    "account_holder": "Meera Joseph",
+    "note": "Not verified. The employee name on the slip and the account holder on the statement are compared as lower-case word tokens of two caller-submitted strings. Identity verification needs evidence this endpoint does not have (KYC records, account ownership); the comparison never changes the outcome."
+   },
+   "match": null,
+   "candidates": [],
+   "amount_only_credits": [],
+   "submission_checks": [
+    {
+     "name": "net_salary_on_line",
+     "result": "pass",
+     "detail": "20340.00 on p1:L14"
+    },
+    {
+     "name": "gross_salary_on_line",
+     "result": "pass",
+     "detail": "22500.00 on p1:L10"
+    },
+    {
+     "name": "pay_period_normalized",
+     "result": "pass",
+     "detail": "'December 2025' → 2025-12"
+    }
+   ],
+   "reviewer_flags": [
+    "window_coverage_incomplete: a candidate could lie in the part of the window that was not read"
+   ],
+   "note": "Transaction matching only: evidence for a human reviewer about one credit. It does not verify the applicant's identity or the documents' authenticity, and it does not approve, reject or score a loan application."
+  },
+  "evidence": [
+   {
+    "id": "T1",
+    "tool": "salary_credit_match",
+    "args": {},
+    "result": {
+     "slip": {
+      "currency": "INR",
+      "net_salary": "20340.00",
+      "pay_period": "2025-12",
+      "gross_salary": "22500.00",
+      "employer_name": "Sundaram Dental Clinic"
+     },
+     "match": null,
+     "window": {
+      "end": "2026-01-15",
+      "start": "2025-12-26",
+      "days_after": 15,
+      "days_before": 5
+     },
+     "outcome": "inconclusive",
+     "reasons": [
+      "no_candidate_in_covered_part_of_window"
+     ],
+     "identity": {
+      "verified": false,
+      "name_comparison": "same"
+     },
+     "candidates": [],
+     "reviewer_flags": [
+      "window_coverage_incomplete: a candidate could lie in the part of the window that was not read"
+     ],
+     "window_coverage": {
+      "status": "incomplete",
+      "meaning": "whether the statement contains every day of the salary-matching window; not about how much of the statement was read (bank_summary statement.extraction_coverage)",
+      "reasons": [
+       "unreadable_rows_in_window: 1"
+      ]
+     },
+     "candidates_total": 0,
+     "amount_only_credits": 0,
+     "independently_verified": false
+    }
+   },
+   {
+    "id": "P1",
+    "tool": "policy_lookup",
+    "args": {
+     "query": "salaried income documentation bank statement",
+     "top_k": 3
+    },
+    "result": {
+     "rank": 1,
+     "text": "2.2 Salaried Income Documentation\nA salaried applicant must provide the three most recent monthly payslips, bank statements for the\nsame three months showing the salary credits, and either the latest annual tax statement or an\nemployment letter on company letterhead dated within 30 days. Net monthly income is the average of\nthe three salary credits as seen in the bank statements, not the figure printed on the payslip.\nVariable components such as overtime, bonus and commission are included at 50 percent of their\n12-month average, and only when they appear in at least 6 of the last 12 months.",
+     "pages": {
+      "end": 1,
+      "start": 1
+     },
+     "score": 0.7377,
+     "section": "2.2 Salaried Income Documentation",
+     "chunk_id": "0a391409-8579-4776-8633-a70398b71bb5",
+     "document": {
+      "id": "2a86d90d-bbfb-4919-b35e-020256c4b70c",
+      "filename": "02_income_verification_standards.pdf"
+     },
+     "headings": [
+      "Credence Lending Policy Manual, Part 2: Income\nVerification Standards",
+      "2.2 Salaried Income Documentation"
+     ],
+     "chunk_index": 2,
+     "text_truncated": false
+    }
+   },
+   {
+    "id": "P2",
+    "tool": "policy_lookup",
+    "args": {
+     "query": "salaried income documentation bank statement",
+     "top_k": 3
+    },
+    "result": {
+     "rank": 2,
+     "text": "2.3 Self-Employed Income Documentation\nA self-employed applicant must provide audited financial statements for the last two completed\nfinancial years, income tax returns for the same two years with acknowledgement receipts, and 12\nmonths of business bank statements. Verified monthly income is one twelfth of the lower of the two\nyears' declared net profit after tax.\nWhere the most recent year shows a decline of more than 25 percent against the previous year, the\napplication is referred to a senior underwriter and the lower figure is reduced by a further 10 percent.",
+     "pages": {
+      "end": 1,
+      "start": 1
+     },
+     "score": 0.6869,
+     "section": "2.3 Self-Employed Income Documentation",
+     "chunk_id": "984ad2a1-2a1c-471f-936c-19833170366f",
+     "document": {
+      "id": "2a86d90d-bbfb-4919-b35e-020256c4b70c",
+      "filename": "02_income_verification_standards.pdf"
+     },
+     "headings": [
+      "Credence Lending Policy Manual, Part 2: Income\nVerification Standards",
+      "2.3 Self-Employed Income Documentation"
+     ],
+     "chunk_index": 3,
+     "text_truncated": false
+    }
+   },
+   {
+    "id": "P3",
+    "tool": "policy_lookup",
+    "args": {
+     "query": "salaried income documentation bank statement",
+     "top_k": 3
+    },
+    "result": {
+     "rank": 3,
+     "text": "1.4 Minimum Net Monthly Income Thresholds\nThe minimum verified net monthly income is Rs 25,000 for salaried applicants and Rs 40,000 for\nself-employed applicants. Income is verified according to the Income Verification Standards in Part 2.\nWhere two applicants apply jointly, the combined verified income is used, provided each co-applicant\nindividually meets the age and residency rules of section 1.1.",
+     "pages": {
+      "end": 1,
+      "start": 1
+     },
+     "score": 0.6769,
+     "section": "1.4 Minimum Net Monthly Income Thresholds",
+     "chunk_id": "cf5114b9-b5c4-4b62-bb15-c1b88b0dd1c4",
+     "document": {
+      "id": "27c5e4dd-392f-4c67-8aaa-881d0edd931d",
+      "filename": "01_personal_loan_eligibility.pdf"
+     },
+     "headings": [
+      "Credence Lending Policy Manual, Part 1: Personal Loan\nEligibility Policy",
+      "1.4 Minimum Net Monthly Income Thresholds"
+     ],
+     "chunk_index": 4,
+     "text_truncated": false
+    }
+   },
+   {
+    "id": "T2",
+    "tool": "bank_summary",
+    "args": {},
+    "result": {
+     "basis": "parsed (ok) transactions with a readable date; ambiguous and unparsed rows are excluded and counted",
+     "months": [
+      {
+       "net": "10480.00",
+       "month": "2025-12",
+       "debits_count": 2,
+       "debits_total": "9860.00",
+       "credits_count": 1,
+       "credits_total": "20340.00"
+      },
+      {
+       "net": "-2904.00",
+       "month": "2026-01",
+       "debits_count": 1,
+       "debits_total": "3000.00",
+       "credits_count": 1,
+       "credits_total": "96.00"
+      }
+     ],
+     "excluded": {
+      "unparsed_rows": 0,
+      "undated_transactions": 0,
+      "ambiguous_transactions": 1
+     },
+     "statement": {
+      "period": {
+       "end": "2026-01-31",
+       "start": "2025-12-01"
+      },
+      "currency": "INR",
+      "account_holder": "Meera Joseph",
+      "extraction_status": "extracted_with_issues",
+      "extraction_coverage": "partial",
+      "reconciliation_consistent": false,
+      "extraction_coverage_meaning": "whether the statement's pages and rows were read completely; says nothing about the salary-matching window (salary_credit_match window_coverage)"
+     },
+     "month_filter": null,
+     "months_total": 2,
+     "largest_debit": {
+      "date": "2025-12-05",
+      "amount": "9000.00",
+      "description": "RENT/UPI/Joseph Varghese",
+      "transaction": 2
+     },
+     "largest_credit": {
+      "date": "2025-12-01",
+      "amount": "20340.00",
+      "description": "NEFT CR/SUNDARAM DENTAL CLINIC/SALARY NOV",
+      "transaction": 1
+     },
+     "independently_verified": false
+    }
+   },
+   {
+    "id": "T3",
+    "tool": "bank_transactions",
+    "args": {
+     "limit": 10,
+     "month": "2025-12",
+     "offset": 0
+    },
+    "result": {
+     "offset": 0,
+     "returned": 3,
+     "next_offset": null,
+     "transactions": [
+      {
+       "date": "2025-12-01",
+       "debit": null,
+       "credit": "20340.00",
+       "status": "ok",
+       "balance": "38840.00",
+       "description": "NEFT CR/SUNDARAM DENTAL CLINIC/SALARY NOV",
+       "transaction": 1
+      },
+      {
+       "date": "2025-12-05",
+       "debit": "9000.00",
+       "credit": null,
+       "status": "ok",
+       "balance": "29840.00",
+       "description": "RENT/UPI/Joseph Varghese",
+       "transaction": 2
+      },
+      {
+       "date": "2025-12-14",
+       "debit": "860.00",
+       "credit": null,
+       "status": "ok",
+       "balance": "28980.00",
+       "description": "UPI/DR/QuickBite Foods 8812",
+       "transaction": 3
+      }
+     ],
+     "total_matching": 3,
+     "independently_verified": false
+    }
+   },
+   {
+    "id": "T4",
+    "tool": "bank_transactions",
+    "args": {
+     "limit": 10,
+     "month": "2026-01",
+     "offset": 0
+    },
+    "result": {
+     "offset": 0,
+     "returned": 3,
+     "next_offset": null,
+     "transactions": [
+      {
+       "date": "2026-01-01",
+       "debit": null,
+       "credit": null,
+       "status": "ambiguous",
+       "balance": "49320.00",
+       "description": "NEFT CR/SUNDARAM DENTAL CLINIC/SALARY DEC",
+       "transaction": 4
+      },
+      {
+       "date": "2026-01-06",
+       "debit": "3000.00",
+       "credit": null,
+       "status": "ok",
+       "balance": "46320.00",
+       "description": "ATM WDL/KOCHI-MG ROAD-01/CASH",
+       "transaction": 5
+      },
+      {
+       "date": "2026-01-20",
+       "debit": null,
+       "credit": "96.00",
+       "status": "ok",
+       "balance": "46416.00",
+       "description": "INTEREST CREDIT/SAVINGS",
+       "transaction": 6
+      }
+     ],
+     "total_matching": 3,
+     "independently_verified": false
+    }
+   }
+  ],
+  "trace": [
+   {
+    "turn": 1,
+    "kind": "model",
+    "detail": {
+     "text": null,
+     "calls": [
+      "salary_credit_match",
+      "policy_lookup"
+     ],
+     "model": "gemini-3.5-flash-lite",
+     "usage": {
+      "total_tokens": 1966,
+      "output_tokens": 33,
+      "prompt_tokens": 1933,
+      "thoughts_tokens": null
+     },
+     "queue_ms": 0.0,
+     "latency_ms": 924.5,
+     "finish_reason": "STOP"
+    }
+   },
+   {
+    "turn": 1,
+    "kind": "tool",
+    "detail": {
+     "args": {},
+     "tool": "salary_credit_match",
+     "status": "ok",
+     "raw_args": null,
+     "error_code": null,
+     "latency_ms": 0.86,
+     "evidence_id": "T1",
+     "result_chars": 883
+    }
+   },
+   {
+    "turn": 1,
+    "kind": "tool",
+    "detail": {
+     "args": {
+      "query": "salaried income documentation bank statement",
+      "top_k": 3
+     },
+     "tool": "policy_lookup",
+     "corpus": {
+      "candidate_chunks": 49,
+      "policy_documents_found": 8,
+      "policy_documents_expected": 8
+     },
+     "status": "ok",
+     "passages": [
+      {
+       "score": 0.7377,
+       "section": "2.2 Salaried Income Documentation",
+       "evidence_id": "P1"
+      },
+      {
+       "score": 0.6869,
+       "section": "2.3 Self-Employed Income Documentation",
+       "evidence_id": "P2"
+      },
+      {
+       "score": 0.6769,
+       "section": "1.4 Minimum Net Monthly Income Thresholds",
+       "evidence_id": "P3"
+      }
+     ],
+     "raw_args": null,
+     "error_code": null,
+     "latency_ms": 115.71,
+     "evidence_id": null,
+     "evidence_ids": [
+      "P1",
+      "P2",
+      "P3"
+     ],
+     "result_chars": 3523
+    }
+   },
+   {
+    "turn": 2,
+    "kind": "model",
+    "detail": {
+     "text": null,
+     "calls": [
+      "bank_summary"
+     ],
+     "model": "gemini-3.5-flash-lite",
+     "usage": {
+      "total_tokens": 3334,
+      "output_tokens": 10,
+      "prompt_tokens": 3324,
+      "thoughts_tokens": null
+     },
+     "queue_ms": 0.0,
+     "latency_ms": 1051.4,
+     "finish_reason": "STOP"
+    }
+   },
+   {
+    "turn": 2,
+    "kind": "tool",
+    "detail": {
+     "args": {},
+     "tool": "bank_summary",
+     "status": "ok",
+     "raw_args": null,
+     "error_code": null,
+     "latency_ms": 3.48,
+     "evidence_id": "T2",
+     "result_chars": 1241
+    }
+   },
+   {
+    "turn": 3,
+    "kind": "model",
+    "detail": {
+     "text": null,
+     "calls": [
+      "bank_transactions"
+     ],
+     "model": "gemini-3.5-flash-lite",
+     "usage": {
+      "total_tokens": 3808,
+      "output_tokens": 22,
+      "prompt_tokens": 3786,
+      "thoughts_tokens": null
+     },
+     "queue_ms": 0.0,
+     "latency_ms": 1093.9,
+     "finish_reason": "STOP"
+    }
+   },
+   {
+    "turn": 3,
+    "kind": "tool",
+    "detail": {
+     "args": {
+      "limit": 10,
+      "month": "2025-12",
+      "offset": 0
+     },
+     "tool": "bank_transactions",
+     "status": "ok",
+     "raw_args": null,
+     "error_code": null,
+     "latency_ms": 4.69,
+     "evidence_id": "T3",
+     "result_chars": 621
+    }
+   },
+   {
+    "turn": 4,
+    "kind": "model",
+    "detail": {
+     "text": null,
+     "calls": [
+      "bank_transactions"
+     ],
+     "model": "gemini-3.5-flash-lite",
+     "usage": {
+      "total_tokens": 4092,
+      "output_tokens": 22,
+      "prompt_tokens": 4070,
+      "thoughts_tokens": null
+     },
+     "queue_ms": 0.0,
+     "latency_ms": 1114.3,
+     "finish_reason": "STOP"
+    }
+   },
+   {
+    "turn": 4,
+    "kind": "tool",
+    "detail": {
+     "args": {
+      "limit": 10,
+      "month": "2026-01",
+      "offset": 0
+     },
+     "tool": "bank_transactions",
+     "status": "ok",
+     "raw_args": null,
+     "error_code": null,
+     "latency_ms": 0.19,
+     "evidence_id": "T4",
+     "result_chars": 622
+    }
+   },
+   {
+    "turn": 5,
+    "kind": "model",
+    "detail": {
+     "text": null,
+     "calls": [
+      "submit_findings"
+     ],
+     "model": "gemini-3.5-flash-lite",
+     "usage": {
+      "total_tokens": 5106,
+      "output_tokens": 766,
+      "prompt_tokens": 4340,
+      "thoughts_tokens": null
+     },
+     "queue_ms": 0.0,
+     "latency_ms": 3466.9,
+     "finish_reason": "STOP"
+    }
+   },
+   {
+    "turn": 5,
+    "kind": "submit",
+    "detail": {
+     "status": "rejected",
+     "problem": "invalid submit_findings arguments: findings.0.evidence.0: Input should be a valid string; findings.0.evidence.1: Input should be a valid string; findings.0.evidence.2: Input should be a valid string; findings.1.evidence.0: Input should be a valid string; findings.1.evidence.1: Input should be a val…",
+     "identical_repeats": 0
+    }
+   },
+   {
+    "turn": 6,
+    "kind": "model",
+    "detail": {
+     "text": null,
+     "calls": [
+      "submit_findings"
+     ],
+     "model": "gemini-3.5-flash-lite",
+     "usage": {
+      "total_tokens": 5857,
+      "output_tokens": 631,
+      "prompt_tokens": 5226,
+      "thoughts_tokens": null
+     },
+     "queue_ms": 0.0,
+     "latency_ms": 2032.3,
+     "finish_reason": "STOP"
+    }
+   },
+   {
+    "turn": 6,
+    "kind": "submit",
+    "detail": {
+     "status": "accepted",
+     "findings_kept": 5,
+     "findings_dropped": 0
+    }
+   }
+  ],
+  "verification": {
+   "findings_submitted": 5,
+   "findings_kept": 5,
+   "findings_dropped": 0,
+   "open_questions_dropped": 0,
+   "requirements_kept": 1,
+   "policy_available": true,
+   "submit_rejections": [
+    "invalid submit_findings arguments: findings.0.evidence.0: Input should be a valid string; findings.0.evidence.1: Input should be a valid string; findings.0.evidence.2: Input should be a valid string; findings.1.evidence.0: Input should be a valid string; findings.1.evidence.1: Input should be a valid string (+6 more)"
+   ]
+  },
+  "limits": {
+   "max_turns": 6,
+   "turns_used": 6,
+   "max_tool_calls": 8,
+   "tool_calls_used": 5,
+   "tool_calls_refused": 0,
+   "max_policy_lookups": 3,
+   "policy_lookups_used": 1,
+   "deadline_seconds": 90.0,
+   "deadline_soft": true
+  },
+  "usage": {
+   "total_tokens": 24163,
+   "output_tokens": 1484,
+   "prompt_tokens": 22679
+  },
+  "model": "gemini-3.5-flash-lite",
+  "provenance": {
+   "documents": "caller_submitted",
+   "independently_verified": false,
+   "note": "The documents are extraction results submitted by the caller; the tools compute over them deterministically but did not re-read the PDFs, and the applicant's identity is not verified."
+  },
+  "elapsed_ms": 9978.7,
+  "note": "Findings are evidence summaries for a human reviewer, written by a model and checked deterministically against the tool results. The salary_credit_match block is authoritative. Requirements restate policy text; their quotes were found in the policy, but whether a claim reads its quote correctly, and whether the applicant meets it, is not checked. Nothing here approves, rejects or scores a loan application."
+ },
+ "reviews": [],
+ "note": "Releasing files the evidence report for the case file; it does not decide the loan. The report was written by a model over caller-submitted synthetic documents and checked deterministically; requirement interpretations are not verified."
+}

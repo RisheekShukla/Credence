@@ -1,0 +1,429 @@
+{
+ "filename": "v03_native.pdf",
+ "status": "extracted_with_issues",
+ "unfinished": [],
+ "document": {
+  "pages": 1,
+  "pages_native": 1,
+  "pages_ocr": 0,
+  "ocr_ms_total": 0.0,
+  "page_details": [
+   {
+    "page_number": 1,
+    "source": "native",
+    "words": 115,
+    "lines": 18,
+    "native_chars": 672,
+    "ocr_ms": null
+   }
+  ]
+ },
+ "text": null,
+ "layout": "split",
+ "date_format": "dmy_text",
+ "period": {
+  "start": "2025-12-01",
+  "end": "2026-01-31"
+ },
+ "currency": "INR",
+ "fields": {
+  "account_holder": {
+   "value": "Meera Joseph",
+   "ref": "p1:L3"
+  },
+  "account_number": {
+   "value": "XXXXXX2046",
+   "ref": "p1:L4"
+  },
+  "statement_period": {
+   "value": "01 Dec 2025 to 31 Jan 2026",
+   "ref": "p1:L5"
+  },
+  "currency": {
+   "value": "INR",
+   "ref": "p1:L6"
+  }
+ },
+ "pages": [
+  {
+   "page_number": 1,
+   "column_map": "detected",
+   "map_reason": null,
+   "columns": [
+    {
+     "role": "date",
+     "x0": 0.0,
+     "x1": 96.25299453735352,
+     "header": "Date"
+    },
+    {
+     "role": "description",
+     "x0": 96.25299453735352,
+     "x1": 258.2522430419922,
+     "header": "Description"
+    },
+    {
+     "role": "debit",
+     "x0": 258.2522430419922,
+     "x1": 415.37474822998047,
+     "header": "Debit"
+    },
+    {
+     "role": "credit",
+     "x0": 415.37474822998047,
+     "x1": 497.3710250854492,
+     "header": "Credit"
+    },
+    {
+     "role": "balance",
+     "x0": 497.3710250854492,
+     "x1": 595.0,
+     "header": "Balance"
+    }
+   ],
+   "table_rows": 6,
+   "date_rows": 6,
+   "transactions": 6,
+   "continuation_rows": 0,
+   "unparsed_rows": 0
+  }
+ ],
+ "balances": [
+  {
+   "kind": "opening",
+   "page": 1,
+   "ref": "p1:L7",
+   "value": "18500.00"
+  },
+  {
+   "kind": "closing",
+   "page": 1,
+   "ref": "p1:L15",
+   "value": "46416.00"
+  },
+  {
+   "kind": "total_debits",
+   "page": 1,
+   "ref": "p1:L16",
+   "value": "12860.00"
+  },
+  {
+   "kind": "total_credits",
+   "page": 1,
+   "ref": "p1:L16",
+   "value": "40776.00"
+  }
+ ],
+ "transactions": [
+  {
+   "index": 1,
+   "page": 1,
+   "lines": [
+    "p1:L9"
+   ],
+   "date_raw": "01 Dec 2025",
+   "date": "2025-12-01",
+   "description": "NEFT CR/SUNDARAM DENTAL CLINIC/SALARY NOV",
+   "reference": null,
+   "debit": null,
+   "credit": "20340.00",
+   "amount": null,
+   "balance": "38840.00",
+   "direction": "credit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 2,
+   "page": 1,
+   "lines": [
+    "p1:L10"
+   ],
+   "date_raw": "05 Dec 2025",
+   "date": "2025-12-05",
+   "description": "RENT/UPI/Joseph Varghese",
+   "reference": null,
+   "debit": "9000.00",
+   "credit": null,
+   "amount": null,
+   "balance": "29840.00",
+   "direction": "debit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 3,
+   "page": 1,
+   "lines": [
+    "p1:L11"
+   ],
+   "date_raw": "14 Dec 2025",
+   "date": "2025-12-14",
+   "description": "UPI/DR/QuickBite Foods 8812",
+   "reference": null,
+   "debit": "860.00",
+   "credit": null,
+   "amount": null,
+   "balance": "28980.00",
+   "direction": "debit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 4,
+   "page": 1,
+   "lines": [
+    "p1:L12"
+   ],
+   "date_raw": "01 Jan 2026",
+   "date": "2026-01-01",
+   "description": "NEFT CR/SUNDARAM DENTAL CLINIC/SALARY DEC",
+   "reference": null,
+   "debit": null,
+   "credit": null,
+   "amount": null,
+   "balance": "49320.00",
+   "direction": null,
+   "status": "ambiguous",
+   "issue": "unreadable cell(s): '2O,340.00' under credit; no debit or credit",
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 5,
+   "page": 1,
+   "lines": [
+    "p1:L13"
+   ],
+   "date_raw": "06 Jan 2026",
+   "date": "2026-01-06",
+   "description": "ATM WDL/KOCHI-MG ROAD-01/CASH",
+   "reference": null,
+   "debit": "3000.00",
+   "credit": null,
+   "amount": null,
+   "balance": "46320.00",
+   "direction": "debit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 6,
+   "page": 1,
+   "lines": [
+    "p1:L14"
+   ],
+   "date_raw": "20 Jan 2026",
+   "date": "2026-01-20",
+   "description": "INTEREST CREDIT/SAVINGS",
+   "reference": null,
+   "debit": null,
+   "credit": "96.00",
+   "amount": null,
+   "balance": "46416.00",
+   "direction": "credit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  }
+ ],
+ "coverage": {
+  "pages_read": 1,
+  "pages_with_table": 1,
+  "pages_without_column_map": [],
+  "table_rows": 6,
+  "transactions_ok": 5,
+  "transactions_ambiguous": 1,
+  "continuation_rows": 0,
+  "unparsed_rows": [],
+  "suspected_skipped_rows": 0,
+  "completeness": "partial",
+  "reasons": [
+   "1 ambiguous transaction(s)"
+  ],
+  "note": "complete = every row inside the detected transaction tables was parsed into a transaction; it does not prove that the statement lists every transaction of the account."
+ },
+ "reconciliation": {
+  "running": {
+   "checked": 4,
+   "passed": 4,
+   "failed": [],
+   "not_checked": [
+    {
+     "transaction": 4,
+     "ref": "p1:L12",
+     "result": "not_checked",
+     "expected": null,
+     "reported": "49320.00",
+     "difference": null,
+     "reason": "transaction ambiguous: unreadable cell(s): '2O,340.00' under credit; no debit or credit"
+    },
+    {
+     "transaction": 5,
+     "ref": "p1:L13",
+     "result": "not_checked",
+     "expected": null,
+     "reported": "46320.00",
+     "difference": null,
+     "reason": "previous transaction ambiguous: unreadable cell(s): '2O,340.00' under credit; no debit or credit"
+    }
+   ]
+  },
+  "page_transitions": {
+   "checked": 0,
+   "passed": 0,
+   "failed": [],
+   "not_checked": []
+  },
+  "global_check": {
+   "result": "not_checked",
+   "opening": "18500.00",
+   "total_credits": "20436.00",
+   "total_debits": "12860.00",
+   "computed_closing": null,
+   "reported_closing": "46416.00",
+   "difference": null,
+   "reason": "coverage incomplete: 1 ambiguous transaction(s)",
+   "transactions_summed": 5
+  },
+  "consistent": false,
+  "note": "pass = the printed balances and amounts are arithmetically consistent; it does not prove that the statement is complete. Ambiguous transactions and unparsed rows break the running chain and block the global check; they are never counted as zero."
+ },
+ "aggregates": {
+  "basis": {
+   "transactions": 5,
+   "credits": 2,
+   "debits": 3,
+   "total_credits": "20436.00",
+   "total_debits": "12860.00",
+   "net": "7576.00"
+  },
+  "excluded_ambiguous": 1,
+  "excluded_unparsed_rows": 0,
+  "by_month": {
+   "2025-12": {
+    "transactions": 3,
+    "credits": 1,
+    "debits": 2,
+    "total_credits": "20340.00",
+    "total_debits": "9860.00",
+    "net": "10480.00"
+   },
+   "2026-01": {
+    "transactions": 2,
+    "credits": 1,
+    "debits": 1,
+    "total_credits": "96.00",
+    "total_debits": "3000.00",
+    "net": "-2904.00"
+   }
+  },
+  "undated": 0,
+  "by_category": null,
+  "unclassified": null,
+  "largest_credit": {
+   "index": 1,
+   "amount": "20340.00",
+   "description": "NEFT CR/SUNDARAM DENTAL CLINIC/SALARY NOV"
+  },
+  "largest_debit": {
+   "index": 2,
+   "amount": "9000.00",
+   "description": "RENT/UPI/Joseph Varghese"
+  },
+  "note": "Totals cover parsed transactions with one direction and a balance; ambiguous transactions and unparsed rows are excluded, never counted as zero. See coverage before reading these as the account's activity."
+ },
+ "fallback": {
+  "requested": false,
+  "pages_eligible": [
+   1
+  ],
+  "pages_attempted": [],
+  "pages_skipped": [],
+  "accepted": 0,
+  "extended": 0,
+  "rejected": 0,
+  "pages": []
+ },
+ "classification": {
+  "requested": false,
+  "eligible": 0,
+  "batches_total": 0,
+  "batches_done": 0,
+  "classified": 0,
+  "uncertain": 0,
+  "unclassified": 0,
+  "budget_exhausted": false,
+  "categories": [
+   "salary",
+   "business_income",
+   "interest",
+   "refund",
+   "transfer_in",
+   "transfer_out",
+   "loan_emi",
+   "rent",
+   "utilities",
+   "card_payment",
+   "purchase",
+   "cash_withdrawal",
+   "bank_charge",
+   "tax",
+   "insurance",
+   "investment",
+   "cash_deposit",
+   "other"
+  ]
+ },
+ "provider_calls": [],
+ "provider_calls_max": 15,
+ "deadline": {
+  "seconds": 120.0,
+  "soft": true,
+  "expired": false,
+  "elapsed_ms": 25.323099980596453
+ },
+ "timings_ms": {
+  "read_queue": 0.029199989512562752,
+  "read": 21.13519998965785,
+  "layout": 0.3648999845609069,
+  "parse": 1.6420999891124666,
+  "fallback": 0.5759000196121633,
+  "classify": 0.03630004357546568,
+  "reconcile": 1.1059000389650464,
+  "total": 25.057799997739494
+ }
+}

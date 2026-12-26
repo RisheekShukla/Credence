@@ -1,0 +1,478 @@
+{
+ "filename": "v01_native.pdf",
+ "status": "extracted",
+ "unfinished": [],
+ "document": {
+  "pages": 1,
+  "pages_native": 1,
+  "pages_ocr": 0,
+  "ocr_ms_total": 0.0,
+  "page_details": [
+   {
+    "page_number": 1,
+    "source": "native",
+    "words": 144,
+    "lines": 21,
+    "native_chars": 833,
+    "ocr_ms": null
+   }
+  ]
+ },
+ "text": null,
+ "layout": "split",
+ "date_format": "dmy_text",
+ "period": {
+  "start": "2026-02-01",
+  "end": "2026-03-31"
+ },
+ "currency": "INR",
+ "fields": {
+  "account_holder": {
+   "value": "Kiran Bhatt",
+   "ref": "p1:L3"
+  },
+  "account_number": {
+   "value": "XXXXXX7310",
+   "ref": "p1:L4"
+  },
+  "statement_period": {
+   "value": "01 Feb 2026 to 31 Mar 2026",
+   "ref": "p1:L5"
+  },
+  "currency": {
+   "value": "INR",
+   "ref": "p1:L6"
+  }
+ },
+ "pages": [
+  {
+   "page_number": 1,
+   "column_map": "detected",
+   "map_reason": null,
+   "columns": [
+    {
+     "role": "date",
+     "x0": 0.0,
+     "x1": 96.25299453735352,
+     "header": "Date"
+    },
+    {
+     "role": "description",
+     "x0": 96.25299453735352,
+     "x1": 258.2522430419922,
+     "header": "Description"
+    },
+    {
+     "role": "debit",
+     "x0": 258.2522430419922,
+     "x1": 415.37474822998047,
+     "header": "Debit"
+    },
+    {
+     "role": "credit",
+     "x0": 415.37474822998047,
+     "x1": 497.3710250854492,
+     "header": "Credit"
+    },
+    {
+     "role": "balance",
+     "x0": 497.3710250854492,
+     "x1": 595.0,
+     "header": "Balance"
+    }
+   ],
+   "table_rows": 9,
+   "date_rows": 9,
+   "transactions": 9,
+   "continuation_rows": 0,
+   "unparsed_rows": 0
+  }
+ ],
+ "balances": [
+  {
+   "kind": "opening",
+   "page": 1,
+   "ref": "p1:L7",
+   "value": "40000.00"
+  },
+  {
+   "kind": "closing",
+   "page": 1,
+   "ref": "p1:L18",
+   "value": "74672.50"
+  },
+  {
+   "kind": "total_debits",
+   "page": 1,
+   "ref": "p1:L19",
+   "value": "37499.50"
+  },
+  {
+   "kind": "total_credits",
+   "page": 1,
+   "ref": "p1:L19",
+   "value": "72172.00"
+  }
+ ],
+ "transactions": [
+  {
+   "index": 1,
+   "page": 1,
+   "lines": [
+    "p1:L9"
+   ],
+   "date_raw": "02 Feb 2026",
+   "date": "2026-02-02",
+   "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY JAN",
+   "reference": null,
+   "debit": null,
+   "credit": "35930.00",
+   "amount": null,
+   "balance": "75930.00",
+   "direction": "credit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 2,
+   "page": 1,
+   "lines": [
+    "p1:L10"
+   ],
+   "date_raw": "05 Feb 2026",
+   "date": "2026-02-05",
+   "description": "RENT/UPI/Suresh Nair",
+   "reference": null,
+   "debit": "15000.00",
+   "credit": null,
+   "amount": null,
+   "balance": "60930.00",
+   "direction": "debit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 3,
+   "page": 1,
+   "lines": [
+    "p1:L11"
+   ],
+   "date_raw": "11 Feb 2026",
+   "date": "2026-02-11",
+   "description": "UPI/DR/4123388/Rajesh Kirana Store",
+   "reference": null,
+   "debit": "1240.50",
+   "credit": null,
+   "amount": null,
+   "balance": "59689.50",
+   "direction": "debit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 4,
+   "page": 1,
+   "lines": [
+    "p1:L12"
+   ],
+   "date_raw": "19 Feb 2026",
+   "date": "2026-02-19",
+   "description": "ELECTRICITY BILL/CITY POWER UTILITY",
+   "reference": null,
+   "debit": "1860.00",
+   "credit": null,
+   "amount": null,
+   "balance": "57829.50",
+   "direction": "debit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 5,
+   "page": 1,
+   "lines": [
+    "p1:L13"
+   ],
+   "date_raw": "02 Mar 2026",
+   "date": "2026-03-02",
+   "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY FEB",
+   "reference": null,
+   "debit": null,
+   "credit": "35930.00",
+   "amount": null,
+   "balance": "93759.50",
+   "direction": "credit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 6,
+   "page": 1,
+   "lines": [
+    "p1:L14"
+   ],
+   "date_raw": "04 Mar 2026",
+   "date": "2026-03-04",
+   "description": "EMI/HOME LOAN/A-4471",
+   "reference": null,
+   "debit": "12500.00",
+   "credit": null,
+   "amount": null,
+   "balance": "81259.50",
+   "direction": "debit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 7,
+   "page": 1,
+   "lines": [
+    "p1:L15"
+   ],
+   "date_raw": "10 Mar 2026",
+   "date": "2026-03-10",
+   "description": "CARD PMT/VISA XX4411",
+   "reference": null,
+   "debit": "6400.00",
+   "credit": null,
+   "amount": null,
+   "balance": "74859.50",
+   "direction": "debit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 8,
+   "page": 1,
+   "lines": [
+    "p1:L16"
+   ],
+   "date_raw": "18 Mar 2026",
+   "date": "2026-03-18",
+   "description": "INTEREST CREDIT/SAVINGS",
+   "reference": null,
+   "debit": null,
+   "credit": "312.00",
+   "amount": null,
+   "balance": "75171.50",
+   "direction": "credit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 9,
+   "page": 1,
+   "lines": [
+    "p1:L17"
+   ],
+   "date_raw": "28 Mar 2026",
+   "date": "2026-03-28",
+   "description": "MOBILE RECHARGE/AIRWAVE TELECOM",
+   "reference": null,
+   "debit": "499.00",
+   "credit": null,
+   "amount": null,
+   "balance": "74672.50",
+   "direction": "debit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  }
+ ],
+ "coverage": {
+  "pages_read": 1,
+  "pages_with_table": 1,
+  "pages_without_column_map": [],
+  "table_rows": 9,
+  "transactions_ok": 9,
+  "transactions_ambiguous": 0,
+  "continuation_rows": 0,
+  "unparsed_rows": [],
+  "suspected_skipped_rows": 0,
+  "completeness": "complete",
+  "reasons": [],
+  "note": "complete = every row inside the detected transaction tables was parsed into a transaction; it does not prove that the statement lists every transaction of the account."
+ },
+ "reconciliation": {
+  "running": {
+   "checked": 9,
+   "passed": 9,
+   "failed": [],
+   "not_checked": []
+  },
+  "page_transitions": {
+   "checked": 0,
+   "passed": 0,
+   "failed": [],
+   "not_checked": []
+  },
+  "global_check": {
+   "result": "pass",
+   "opening": "40000.00",
+   "total_credits": "72172.00",
+   "total_debits": "37499.50",
+   "computed_closing": "74672.50",
+   "reported_closing": "74672.50",
+   "difference": "0.00",
+   "reason": null,
+   "transactions_summed": 9
+  },
+  "consistent": true,
+  "note": "pass = the printed balances and amounts are arithmetically consistent; it does not prove that the statement is complete. Ambiguous transactions and unparsed rows break the running chain and block the global check; they are never counted as zero."
+ },
+ "aggregates": {
+  "basis": {
+   "transactions": 9,
+   "credits": 3,
+   "debits": 6,
+   "total_credits": "72172.00",
+   "total_debits": "37499.50",
+   "net": "34672.50"
+  },
+  "excluded_ambiguous": 0,
+  "excluded_unparsed_rows": 0,
+  "by_month": {
+   "2026-02": {
+    "transactions": 4,
+    "credits": 1,
+    "debits": 3,
+    "total_credits": "35930.00",
+    "total_debits": "18100.50",
+    "net": "17829.50"
+   },
+   "2026-03": {
+    "transactions": 5,
+    "credits": 2,
+    "debits": 3,
+    "total_credits": "36242.00",
+    "total_debits": "19399.00",
+    "net": "16843.00"
+   }
+  },
+  "undated": 0,
+  "by_category": null,
+  "unclassified": null,
+  "largest_credit": {
+   "index": 1,
+   "amount": "35930.00",
+   "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY JAN"
+  },
+  "largest_debit": {
+   "index": 2,
+   "amount": "15000.00",
+   "description": "RENT/UPI/Suresh Nair"
+  },
+  "note": "Totals cover parsed transactions with one direction and a balance; ambiguous transactions and unparsed rows are excluded, never counted as zero. See coverage before reading these as the account's activity."
+ },
+ "fallback": {
+  "requested": false,
+  "pages_eligible": [],
+  "pages_attempted": [],
+  "pages_skipped": [],
+  "accepted": 0,
+  "extended": 0,
+  "rejected": 0,
+  "pages": []
+ },
+ "classification": {
+  "requested": false,
+  "eligible": 0,
+  "batches_total": 0,
+  "batches_done": 0,
+  "classified": 0,
+  "uncertain": 0,
+  "unclassified": 0,
+  "budget_exhausted": false,
+  "categories": [
+   "salary",
+   "business_income",
+   "interest",
+   "refund",
+   "transfer_in",
+   "transfer_out",
+   "loan_emi",
+   "rent",
+   "utilities",
+   "card_payment",
+   "purchase",
+   "cash_withdrawal",
+   "bank_charge",
+   "tax",
+   "insurance",
+   "investment",
+   "cash_deposit",
+   "other"
+  ]
+ },
+ "provider_calls": [],
+ "provider_calls_max": 15,
+ "deadline": {
+  "seconds": 120.0,
+  "soft": true,
+  "expired": false,
+  "elapsed_ms": 105.44289997778833
+ },
+ "timings_ms": {
+  "read_queue": 0.3285000566393137,
+  "read": 96.8148999963887,
+  "layout": 1.2577000306919217,
+  "parse": 3.8773000123910606,
+  "fallback": 0.20760000916197896,
+  "classify": 0.11739996261894703,
+  "reconcile": 1.3195000356063247,
+  "total": 104.85990002052858
+ }
+}

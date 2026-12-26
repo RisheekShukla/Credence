@@ -137,6 +137,14 @@ Source: [`benchmarks/retrieval/rerank-2026-12-12/`](../benchmarks/retrieval/rera
 - **Honesty rules.** Recorded responses are labelled with their benchmark source and commit; illustrative previews on the overview page are labelled as illustrations; only deterministic steps run automatically; every action that calls Gemini states its call cost first; errors show the server's code; no data is substituted.
 - **Bug fixed.** A PDF with no text returns a statement with `coverage: null`. The workspace read `coverage.completeness` and the whole page went blank. The view now shows a "no readable text" notice, and an error boundary around each step keeps any future rendering fault local. Reproduced and verified in a browser, with regression tests.
 
+## 16. Hosted showcase: recorded, not live
+
+**Decision.** The public copy is a static build of the frontend with no backend. Every step shows a response recorded from the real service on the six synthetic cases, with its source file and commit, and live actions are not offered.
+
+**Why.** A public backend would put a Gemini key, an unauthenticated review endpoint and a PDF upload box on the internet. Per-visitor quotas, a spend-limited key and blocked routes were designed and set aside: for a portfolio project the recorded run shows the same screens at no cost and with nothing to abuse.
+
+**Cost.** Visitors cannot run anything or upload documents, and the recordings go stale when a response contract changes (they must be re-recorded with `scripts/record_showcase.py`). The six assessments are single runs, one per case, not a measurement: five of them await review and one was released after one revision.
+
 ## Remaining limitations
 
 - Synthetic data only. Nothing here is evidence of behaviour on real payslips, statements or policies.
