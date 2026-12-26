@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { extractBankStatement, extractSalarySlip, getAssessment, matchSalaryCredit } from "../api/endpoints";
 import type { Assessment, AgentReport, BankStatement, SalaryMatch, SalarySlip } from "../api/types";
-import { loadCasePdf, loadRecordedSlip, type DemoCase, type RecordedMeta } from "../data";
+import { loadCasePdf, loadRecorded, loadRecordedSlip, recordedAssessment, type DemoCase, type RecordedMeta } from "../data";
+import { SHOWCASE } from "../mode";
 
 export type Origin =
   | { kind: "recorded"; meta: RecordedMeta }
@@ -74,13 +75,15 @@ export function useSessions() {
     }
   }, [patch]);
 
-  /** Bank statement: always live and deterministic (no model call). */
+  /** Bank statement: deterministic (no model call); live from the service, or its recorded response in the showcase build. */
   const loadStatement = useCallback(async (id: string, how: Origin, blob?: Blob) => {
     const started = now();
     patch(id, { statement: { state: "loading", origin: how, startedAt: started }, match: { state: "idle" } });
     try {
       const file = how.kind === "recorded" ? "" : how.file;
-      const data = await extractBankStatement(blob ?? (await loadCasePdf(file)), file.split("/").pop() || "bank-statement.pdf");
+      const data = how.kind === "recorded"
+        ? await loadRecorded<BankStatement>(how.meta)
+        : await extractBankStatement(blob ?? (await loadCasePdf(file)), file.split("/").pop() || "bank-statement.pdf");
       patch(id, { statement: { state: "ready", data, origin: how, tookMs: now() - started, at: Date.now() } });
     } catch (error) {
       patch(id, { statement: { state: "error", error, origin: how } });
@@ -97,6 +100,15 @@ export function useSessions() {
     const started = now();
     patch(id, { match: { state: "loading", startedAt: started, key } });
     try {
+      if (SHOWCASE) {
+        // No service: only the match recorded for this case's own recorded documents can be shown.
+        const meta = c?.match_recorded;
+        const recordedPair = s.slip.state === "ready" && s.slip.origin?.kind === "recorded" && s.statement.state === "ready" && s.statement.origin?.kind === "recorded";
+        if (!meta || !recordedPair) throw new Error("No recorded match exists for this pair of documents.");
+        const data = await loadRecorded<SalaryMatch>(meta);
+        patch(id, { match: { state: "ready", data, origin: { kind: "recorded", meta }, tookMs: now() - started, at: Date.now(), key } });
+        return;
+      }
       const w = windowOf(c);
       const data = await matchSalaryCredit(slip, statement, w.days_before, w.days_after);
       patch(id, { match: { state: "ready", data, tookMs: now() - started, at: Date.now(), key } });
@@ -122,7 +134,8 @@ export function matchKey(s: Session): string {
 
 export const OPEN_STATES = new Set(["queued", "running", "resuming"]);
 
-/** Polls a saved assessment every 2 s while the background run is in progress. */
+/** Polls a saved assessment every 2 s while the background run is in progress.
+ *  Showcase build: loads the recorded assessment with that id once (nothing to poll). */
 export function useAssessment(id: string | null) {
   const [data, setData] = useState<Assessment | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -140,11 +153,16 @@ export function useAssessment(id: string | null) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
       try {
-        const a = await getAssessment(id);
+        let a: Assessment;
+        if (SHOWCASE) {
+          const meta = recordedAssessment(id);
+          if (!meta) throw new Error("No recorded assessment has this id.");
+          a = await loadRecorded<Assessment>(meta);
+        } else a = await getAssessment(id);
         if (!live) return;
         setData(a);
         setError(null);
-        if (OPEN_STATES.has(a.status)) timer = setTimeout(load, 2000);
+        if (!SHOWCASE && OPEN_STATES.has(a.status)) timer = setTimeout(load, 2000);
       } catch (e) {
         if (live) setError(e);
       }

@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { AssessmentInput, ServiceStatus } from "../api/types";
 import { CASES, CASES_SOURCE, type DemoCase } from "../data";
-import { DocumentsStage } from "../demo/Documents";
+import { DocumentsStage, RecordedNote } from "../demo/Documents";
+import { REPO_URL, SHOWCASE } from "../mode";
 import { MatchPanel, OUTCOME_TONE, StatementOverview } from "../demo/Analysis";
 import { AssessmentStage, ReviewStage } from "../demo/Assessment";
 import { matchKey, ready, useAssessment, useSessions, windowOf, type Async, type Stage } from "../demo/session";
@@ -24,7 +25,9 @@ function sentence(s: string) { return s.charAt(0).toUpperCase() + s.slice(1); }
 
 export default function Demo({ service, offline }: { service: ServiceStatus | null; offline: boolean }) {
   const [params, setParams] = useSearchParams();
-  const activeId = params.get("case") || CASES[0]?.id || CUSTOM;
+  const asked = params.get("case") || CASES[0]?.id || CUSTOM;
+  // The showcase build has no service to send uploads to: only the recorded cases exist there.
+  const activeId = SHOWCASE && !CASES.some((x) => x.id === asked) ? CASES[0].id : asked;
   const c: DemoCase | null = CASES.find((x) => x.id === activeId) ?? null;
   const { sessions, get, patch, loadSlip, loadStatement, runMatch, once } = useSessions();
   const s = sessions[activeId] ?? get(activeId);
@@ -37,8 +40,17 @@ export default function Demo({ service, offline }: { service: ServiceStatus | nu
   useEffect(() => {
     if (!c || offline) return;
     const id = c.id, file = c.statement.files.native;
+    if (SHOWCASE) {
+      // Recorded responses cost nothing, so the showcase opens both documents on its own.
+      const slipMeta = c.slip.recorded, statementMeta = c.statement.recorded;
+      if (slipMeta && get(id).slip.state === "idle") once(`slip:${id}`, () => loadSlip(id, { kind: "recorded", meta: slipMeta }));
+      if (statementMeta && get(id).statement.state === "idle") once(`statement:${id}`, () => loadStatement(id, { kind: "recorded", meta: statementMeta }));
+      const recordedId = c.assessment_recorded?.summary.assessment_id;
+      if (recordedId && !get(id).assessmentId) once(`assessment:${id}`, () => patch(id, { assessmentId: recordedId }));
+      return;
+    }
     if (get(id).statement.state === "idle") once(`statement:${id}`, () => loadStatement(id, { kind: "live", variant: "native", file }));
-  }, [c, offline, get, loadStatement, once]);
+  }, [c, offline, get, patch, loadSlip, loadStatement, once]);
   // ... and the salary-credit match whenever both documents are ready.
   useEffect(() => {
     if (s.slip.state !== "ready" || s.statement.state !== "ready") return;
@@ -84,11 +96,13 @@ export default function Demo({ service, offline }: { service: ServiceStatus | nu
                 <span className="desc">{sentence(x.title)}</span>
               </button>
             ))}
-            <button className={`case${activeId === CUSTOM ? " active" : ""}`} onClick={() => pick(CUSTOM)}>
-              <i className="mark upload" />
-              <span className="name">Your documents</span>
-              <span className="desc">Upload synthetic PDFs</span>
-            </button>
+            {!SHOWCASE && (
+              <button className={`case${activeId === CUSTOM ? " active" : ""}`} onClick={() => pick(CUSTOM)}>
+                <i className="mark upload" />
+                <span className="name">Your documents</span>
+                <span className="desc">Upload synthetic PDFs</span>
+              </button>
+            )}
           </div>
           <p className="rail-note">Six synthetic cases from <span className="mono">{CASES_SOURCE.split("/").slice(-2).join("/")}</span>. Each is named after the match outcome its fixture expects.</p>
         </aside>
@@ -99,6 +113,10 @@ export default function Demo({ service, offline }: { service: ServiceStatus | nu
             <h1 style={{ marginTop: 6 }}>{c ? "Salary verification" : "Assess your own synthetic documents"}</h1>
             <p>{c ? sentence(c.title) + "." : "Use synthetic PDFs only. Files go to the Credence service running on this machine and nowhere else."}</p>
           </div>
+          {SHOWCASE && (
+            <div className="callout info" style={{ marginTop: 18 }}><Icon name="clock" /><div><strong>Recorded showcase</strong>
+              <div>This hosted copy has no backend. Every step shows a response recorded from the real service on synthetic documents; nothing is computed or called now. To run it live, <a href={REPO_URL} target="_blank" rel="noreferrer">clone the repository</a> and follow the quick start.</div></div></div>
+          )}
           {offline && (
             <div className="callout bad" style={{ marginTop: 18 }}><Icon name="alert" /><div><strong>The Credence service is not reachable</strong>
               <div>Start it with <span className="mono">uvicorn app.main:app --port 8016</span>. This workspace shows only real API responses, so nothing can run until it answers.</div></div></div>
@@ -145,13 +163,14 @@ export default function Demo({ service, offline }: { service: ServiceStatus | nu
                   <DocumentsStage c={c} slip={s.slip} statement={s.statement} service={service}
                     onLoadSlip={(how) => loadSlip(activeId, how)} onLoadStatement={(how) => loadStatement(activeId, how)} onUpload={upload} />
                   <div className="stage-nav">
-                    <span className="small muted">Statement parsing and matching run automatically (no model call). Anything that calls Gemini waits for your click and shows its cost.</span>
+                    <span className="small muted">{SHOWCASE ? "Recorded responses open on their own. Nothing here calls the service or a model." : "Statement parsing and matching run automatically (no model call). Anything that calls Gemini waits for your click and shows its cost."}</span>
                     <button className="btn primary" disabled={!done.documents} onClick={() => setStage("analysis")}>Continue to analysis <Icon name="arrow" size={16} /></button>
                   </div>
                 </>
               )}
               {s.stage === "analysis" && (
                 <div className="stack" style={{ ["--gap" as string]: "16px" }}>
+                  {s.match.state === "ready" && s.match.origin?.kind === "recorded" && <RecordedNote meta={s.match.origin.meta} what="Salary-credit match recorded" />}
                   <MatchPanel match={s.match} expected={c?.expected_outcome ?? null} waiting={waiting} />
                   {statement && <StatementOverview d={statement} match={matchData} />}
                   <div className="stage-nav">
@@ -171,7 +190,7 @@ export default function Demo({ service, offline }: { service: ServiceStatus | nu
               )}
             </div>
           </ErrorBoundary>
-          <p className="xsmall faint" style={{ marginTop: 28 }}>Every figure on this page comes from an API response. The <Link to="/architecture">architecture page</Link> explains each step; the developer workbench shows every response field.</p>
+          <p className="xsmall faint" style={{ marginTop: 28 }}>Every figure on this page comes from {SHOWCASE ? "a recorded API response" : "an API response"}. The <Link to="/architecture">architecture page</Link> explains each step{SHOWCASE ? "." : "; the developer workbench shows every response field."}</p>
         </section>
       </div>
     </div>

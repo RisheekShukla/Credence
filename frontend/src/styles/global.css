@@ -76,6 +76,7 @@ button { font: inherit; }
 .service-dot { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); white-space: nowrap; padding-left: 16px; border-left: 1px solid var(--line); }
 .service-dot i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
 .service-dot.up i { background: #22a06b; box-shadow: 0 0 0 3px rgba(34, 160, 107, .16); }
+.service-dot.recorded i { background: var(--warn, #b7791f); box-shadow: 0 0 0 3px rgba(183, 121, 31, .16); }
 .service-dot.down i { background: var(--bad); box-shadow: 0 0 0 3px rgba(179, 38, 30, .14); }
 @media (max-width: 820px) { .service-dot span { display: none; } .service-dot { padding-left: 0; border-left: 0; } .nav a { padding: 7px 9px; } .site-header .container { gap: 10px; } }
 .site-footer { border-top: 1px solid var(--line); padding: 28px 0 36px; margin-top: 88px; font-size: 13px; color: var(--muted); }
@@ -444,7 +445,7 @@ pre.json { margin: 0; background: var(--ink); color: #d6deee; border-radius: 10p
 .finding .fid { font-family: var(--mono); font-size: 12px; color: var(--faint); }
 .finding .claim { color: var(--ink); font-size: 14px; line-height: 1.55; }
 .finding .values { margin: 10px 0 0; padding: 0; list-style: none; border: 1px solid var(--line-2); border-radius: 8px; font-size: 12.5px; }
-.finding .values li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line-2); align-items: center; }
+.finding .values li { display: grid; grid-template-columns: auto minmax(90px, max-content) minmax(0, 1fr); gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line-2); align-items: center; }
 .finding .values li:last-child { border-bottom: 0; }
 .finding .values code { font-family: var(--mono); font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
 .finding .values b { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
@@ -529,3 +530,10 @@ pre.json { margin: 0; background: var(--ink); color: #d6deee; border-radius: 10p
 .reviewer .actions .btn { white-space: nowrap; }
 .reviewer .actions .btn .row { flex-wrap: nowrap; }
 @media (max-width: 480px) { .site-header .container { gap: 6px; } .brand { font-size: 15px; gap: 7px; } .site-header nav a { padding: 6px 7px; font-size: 13px; } .service-dot { display: none; } }
+
+/* ───────── intro video, author line ───────── */
+.video-frame { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: #0e1b36; box-shadow: 0 18px 44px rgba(14, 27, 54, .12); max-width: 980px; }
+.video-frame video { display: block; width: 100%; aspect-ratio: 16 / 9; }
+.byline { margin-top: 18px; font-size: 14px; color: var(--muted); }
+.byline b { color: var(--ink); font-weight: 600; }
+.byline a { white-space: nowrap; }

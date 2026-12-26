@@ -1,0 +1,712 @@
+{
+ "assessment_id": "014ce1d2-2625-4179-8b16-77a8f48b55c2",
+ "status": "awaiting_review",
+ "version": 3,
+ "report_version": 1,
+ "revisions": 0,
+ "attempts": 0,
+ "error_code": null,
+ "created_at": "2026-12-26T08:01:07.722649+00:00",
+ "updated_at": "2026-12-26T08:01:13.193528+00:00",
+ "released_at": null,
+ "expires_at": "2027-01-25T08:01:07.722649+00:00",
+ "max_revisions": 2,
+ "report": {
+  "status": "completed",
+  "stopped_reason": "completed",
+  "error_code": null,
+  "findings": [
+   {
+    "id": "F1",
+    "claim": "The salary slip shows an employer name of Meridian Textiles Private Limited, a gross salary of 85000.00 INR, and a net salary of 72500.00 INR for the pay period 2026-03.",
+    "topic": "salary_credit",
+    "evidence": [
+     "T1"
+    ],
+    "salary_outcome": null,
+    "kind": "fact",
+    "values": [
+     {
+      "field": "slip.employer_name",
+      "value": "Meridian Textiles Private Limited",
+      "evidence": "T1"
+     },
+     {
+      "field": "slip.gross_salary",
+      "value": "85000.00",
+      "evidence": "T1"
+     },
+     {
+      "field": "slip.net_salary",
+      "value": "72500.00",
+      "evidence": "T1"
+     },
+     {
+      "field": "slip.pay_period",
+      "value": "2026-03",
+      "evidence": "T1"
+     }
+    ],
+    "quote": null,
+    "quote_check": null,
+    "interpretation": null,
+    "source": null
+   },
+   {
+    "id": "F2",
+    "claim": "The bank statement shows a credit of 85000.00 INR on 2026-03-01 with description NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY FEB.",
+    "topic": "transactions",
+    "evidence": [
+     "T2"
+    ],
+    "salary_outcome": null,
+    "kind": "fact",
+    "values": [
+     {
+      "field": "transactions.0.credit",
+      "value": "85000.00",
+      "evidence": "T2"
+     },
+     {
+      "field": "transactions.0.date",
+      "value": "2026-03-01",
+      "evidence": "T2"
+     },
+     {
+      "field": "transactions.0.description",
+      "value": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY FEB",
+      "evidence": "T2"
+     }
+    ],
+    "quote": null,
+    "quote_check": null,
+    "interpretation": null,
+    "source": null
+   },
+   {
+    "id": "F3",
+    "claim": "The lending policy specifies that a salaried applicant must provide three months of payslips and bank statements along with tax or employment documents.",
+    "topic": "policy",
+    "evidence": [
+     "P2"
+    ],
+    "salary_outcome": null,
+    "kind": "requirement",
+    "values": [],
+    "quote": "A salaried applicant must provide the three most recent monthly payslips, bank statements for the same three months showing the salary credits, and either the latest annual tax statement or an employment letter on company letterhead dated within 30 days.",
+    "quote_check": "found_in_source",
+    "interpretation": "not_verified",
+    "source": {
+     "pages": {
+      "end": 1,
+      "start": 1
+     },
+     "section": "2.2 Salaried Income Documentation",
+     "chunk_id": "0a391409-8579-4776-8633-a70398b71bb5",
+     "document": {
+      "id": "2a86d90d-bbfb-4919-b35e-020256c4b70c",
+      "filename": "02_income_verification_standards.pdf"
+     },
+     "evidence": "P2",
+     "chunk_index": 2
+    }
+   }
+  ],
+  "dropped_findings": [
+   {
+    "claim": "The salary_credit_match outcome is inconclusive because the matching window ends on 2026-04-15, which is outside the bank statement period ending on 2026-03-31.",
+    "evidence": [
+     "T1"
+    ],
+    "reason": "unsupported_value"
+   }
+  ],
+  "open_questions": [
+   "Does the credit on 2026-03-01 from Meridian Textiles Private Limited constitute the March salary arrival despite the statement period ending on 2026-03-31 and the matching window extending to 2026-04-15?",
+   "Do the provided documents satisfy the policy requirement for three most recent monthly payslips and bank statements?"
+  ],
+  "salary_credit_match": {
+   "outcome": "inconclusive",
+   "reasons": [
+    "no_candidate_in_covered_part_of_window"
+   ],
+   "provenance": {
+    "salary_slip": "caller_submitted",
+    "bank_statement": "caller_submitted",
+    "independently_verified": false,
+    "note": "Both extraction results were submitted by the caller. This service did not read the documents; it checked the submission's shape and internal consistency only, so a consistently edited submission cannot be detected. Treat every outcome as consistency between the submitted extractions, not proof that the salary was paid."
+   },
+   "window": {
+    "anchor": "2026-03-31",
+    "start": "2026-03-26",
+    "end": "2026-04-15",
+    "days_before": 5,
+    "days_after": 15
+   },
+   "window_coverage": {
+    "status": "incomplete",
+    "reasons": [
+     "window_ends_after_statement: 2026-04-01 to 2026-04-15 not covered"
+    ],
+    "statement_start": "2026-03-01",
+    "statement_end": "2026-03-31",
+    "period_source": "printed",
+    "unreadable_in_window": []
+   },
+   "salary_slip": {
+    "employee_name": "Priya Raman",
+    "employer_name": "Meridian Textiles Private Limited",
+    "pay_period": "2026-03",
+    "net_salary": "72500.00",
+    "gross_salary": "85000.00",
+    "currency": "INR"
+   },
+   "statement": {
+    "account_holder": "Priya Raman",
+    "period_start": "2026-03-01",
+    "period_end": "2026-03-31",
+    "currency": "INR",
+    "status": "extracted",
+    "completeness": "complete"
+   },
+   "identity": {
+    "verified": false,
+    "name_comparison": "same",
+    "employee_name": "Priya Raman",
+    "account_holder": "Priya Raman",
+    "note": "Not verified. The employee name on the slip and the account holder on the statement are compared as lower-case word tokens of two caller-submitted strings. Identity verification needs evidence this endpoint does not have (KYC records, account ownership); the comparison never changes the outcome."
+   },
+   "match": null,
+   "candidates": [],
+   "amount_only_credits": [],
+   "submission_checks": [
+    {
+     "name": "net_salary_on_line",
+     "result": "pass",
+     "detail": "72500.00 on p1:L13"
+    },
+    {
+     "name": "gross_salary_on_line",
+     "result": "pass",
+     "detail": "85000.00 on p1:L12"
+    },
+    {
+     "name": "pay_period_normalized",
+     "result": "pass",
+     "detail": "'March 2026' → 2026-03"
+    }
+   ],
+   "reviewer_flags": [
+    "window_coverage_incomplete: a candidate could lie in the part of the window that was not read"
+   ],
+   "note": "Transaction matching only: evidence for a human reviewer about one credit. It does not verify the applicant's identity or the documents' authenticity, and it does not approve, reject or score a loan application."
+  },
+  "evidence": [
+   {
+    "id": "T1",
+    "tool": "salary_credit_match",
+    "args": {},
+    "result": {
+     "slip": {
+      "currency": "INR",
+      "net_salary": "72500.00",
+      "pay_period": "2026-03",
+      "gross_salary": "85000.00",
+      "employer_name": "Meridian Textiles Private Limited"
+     },
+     "match": null,
+     "window": {
+      "end": "2026-04-15",
+      "start": "2026-03-26",
+      "days_after": 15,
+      "days_before": 5
+     },
+     "outcome": "inconclusive",
+     "reasons": [
+      "no_candidate_in_covered_part_of_window"
+     ],
+     "identity": {
+      "verified": false,
+      "name_comparison": "same"
+     },
+     "candidates": [],
+     "reviewer_flags": [
+      "window_coverage_incomplete: a candidate could lie in the part of the window that was not read"
+     ],
+     "window_coverage": {
+      "status": "incomplete",
+      "meaning": "whether the statement contains every day of the salary-matching window; not about how much of the statement was read (bank_summary statement.extraction_coverage)",
+      "reasons": [
+       "window_ends_after_statement: 2026-04-01 to 2026-04-15 not covered"
+      ]
+     },
+     "candidates_total": 0,
+     "amount_only_credits": 0,
+     "independently_verified": false
+    }
+   },
+   {
+    "id": "P1",
+    "tool": "policy_lookup",
+    "args": {
+     "query": "salaried income documentation requirements",
+     "top_k": 3
+    },
+    "result": {
+     "rank": 1,
+     "text": "1.4 Minimum Net Monthly Income Thresholds\nThe minimum verified net monthly income is Rs 25,000 for salaried applicants and Rs 40,000 for\nself-employed applicants. Income is verified according to the Income Verification Standards in Part 2.\nWhere two applicants apply jointly, the combined verified income is used, provided each co-applicant\nindividually meets the age and residency rules of section 1.1.",
+     "pages": {
+      "end": 1,
+      "start": 1
+     },
+     "score": 0.7484,
+     "section": "1.4 Minimum Net Monthly Income Thresholds",
+     "chunk_id": "cf5114b9-b5c4-4b62-bb15-c1b88b0dd1c4",
+     "document": {
+      "id": "27c5e4dd-392f-4c67-8aaa-881d0edd931d",
+      "filename": "01_personal_loan_eligibility.pdf"
+     },
+     "headings": [
+      "Credence Lending Policy Manual, Part 1: Personal Loan\nEligibility Policy",
+      "1.4 Minimum Net Monthly Income Thresholds"
+     ],
+     "chunk_index": 4,
+     "text_truncated": false
+    }
+   },
+   {
+    "id": "P2",
+    "tool": "policy_lookup",
+    "args": {
+     "query": "salaried income documentation requirements",
+     "top_k": 3
+    },
+    "result": {
+     "rank": 2,
+     "text": "2.2 Salaried Income Documentation\nA salaried applicant must provide the three most recent monthly payslips, bank statements for the\nsame three months showing the salary credits, and either the latest annual tax statement or an\nemployment letter on company letterhead dated within 30 days. Net monthly income is the average of\nthe three salary credits as seen in the bank statements, not the figure printed on the payslip.\nVariable components such as overtime, bonus and commission are included at 50 percent of their\n12-month average, and only when they appear in at least 6 of the last 12 months.",
+     "pages": {
+      "end": 1,
+      "start": 1
+     },
+     "score": 0.7452,
+     "section": "2.2 Salaried Income Documentation",
+     "chunk_id": "0a391409-8579-4776-8633-a70398b71bb5",
+     "document": {
+      "id": "2a86d90d-bbfb-4919-b35e-020256c4b70c",
+      "filename": "02_income_verification_standards.pdf"
+     },
+     "headings": [
+      "Credence Lending Policy Manual, Part 2: Income\nVerification Standards",
+      "2.2 Salaried Income Documentation"
+     ],
+     "chunk_index": 2,
+     "text_truncated": false
+    }
+   },
+   {
+    "id": "P3",
+    "tool": "policy_lookup",
+    "args": {
+     "query": "salaried income documentation requirements",
+     "top_k": 3
+    },
+    "result": {
+     "rank": 3,
+     "text": "Credence Lending Policy Manual, Part 2: Income\nVerification Standards\n2.1 Purpose and Scope of Income Verification\nThis part defines which documents prove income, how far back they must reach, and how the verified\nmonthly figure is calculated. It applies to every applicant, co-applicant and guarantor. Income that\ncannot be verified under this part is treated as zero for eligibility (Part 1) and for the debt burden ratio\n(Part 4).",
+     "pages": {
+      "end": 1,
+      "start": 1
+     },
+     "score": 0.7133,
+     "section": "2.1 Purpose and Scope of Income Verification",
+     "chunk_id": "e2d20857-536a-474f-aad4-2f2dc79e517b",
+     "document": {
+      "id": "2a86d90d-bbfb-4919-b35e-020256c4b70c",
+      "filename": "02_income_verification_standards.pdf"
+     },
+     "headings": [
+      "Credence Lending Policy Manual, Part 2: Income\nVerification Standards",
+      "2.1 Purpose and Scope of Income Verification"
+     ],
+     "chunk_index": 1,
+     "text_truncated": false
+    }
+   },
+   {
+    "id": "T2",
+    "tool": "bank_transactions",
+    "args": {
+     "limit": 10,
+     "month": "2026-03",
+     "offset": 0
+    },
+    "result": {
+     "offset": 0,
+     "returned": 10,
+     "next_offset": 10,
+     "transactions": [
+      {
+       "date": "2026-03-01",
+       "debit": null,
+       "credit": "85000.00",
+       "status": "ok",
+       "balance": "185000.00",
+       "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY FEB",
+       "transaction": 1
+      },
+      {
+       "date": "2026-03-02",
+       "debit": "22000.00",
+       "credit": null,
+       "status": "ok",
+       "balance": "163000.00",
+       "description": "RENT/UPI/Suresh Nair",
+       "transaction": 2
+      },
+      {
+       "date": "2026-03-03",
+       "debit": "18450.00",
+       "credit": null,
+       "status": "ok",
+       "balance": "144550.00",
+       "description": "EMI/HOME LOAN/A-4471",
+       "transaction": 3
+      },
+      {
+       "date": "2026-03-05",
+       "debit": "1860.50",
+       "credit": null,
+       "status": "ok",
+       "balance": "142689.50",
+       "description": "UPI/DR/4123388/Rajesh Kirana Store",
+       "transaction": 4
+      },
+      {
+       "date": "2026-03-07",
+       "debit": "5000.00",
+       "credit": null,
+       "status": "ok",
+       "balance": "137689.50",
+       "description": "ATM WDL/MUM-ANDHERI-04/CASH",
+       "transaction": 5
+      },
+      {
+       "date": "2026-03-09",
+       "debit": "2140.00",
+       "credit": null,
+       "status": "ok",
+       "balance": "135549.50",
+       "description": "ELECTRICITY BILL/CITY POWER UTILITY",
+       "transaction": 6
+      },
+      {
+       "date": "2026-03-12",
+       "debit": null,
+       "credit": "4000.00",
+       "status": "ok",
+       "balance": "139549.50",
+       "description": "IMPS/CR/Ananya Iyer/gift",
+       "transaction": 7
+      },
+      {
+       "date": "2026-03-14",
+       "debit": "12300.75",
+       "credit": null,
+       "status": "ok",
+       "balance": "127248.75",
+       "description": "CARD PMT/VISA XX4411",
+       "transaction": 8
+      },
+      {
+       "date": "2026-03-15",
+       "debit": "5000.00",
+       "credit": null,
+       "status": "ok",
+       "balance": "122248.75",
+       "description": "MUTUAL FUND SIP/NORTHSTAR AMC",
+       "transaction": 9
+      },
+      {
+       "date": "2026-03-18",
+       "debit": "640.00",
+       "credit": null,
+       "status": "ok",
+       "balance": "121608.75",
+       "description": "UPI/DR/QuickBite Foods 8812",
+       "transaction": 10
+      }
+     ],
+     "total_matching": 15,
+     "independently_verified": false
+    }
+   },
+   {
+    "id": "T3",
+    "tool": "bank_summary",
+    "args": {},
+    "result": {
+     "basis": "parsed (ok) transactions with a readable date; ambiguous and unparsed rows are excluded and counted",
+     "months": [
+      {
+       "net": "10137.55",
+       "month": "2026-03",
+       "debits_count": 11,
+       "debits_total": "79814.85",
+       "credits_count": 4,
+       "credits_total": "89952.40"
+      }
+     ],
+     "excluded": {
+      "unparsed_rows": 0,
+      "undated_transactions": 0,
+      "ambiguous_transactions": 0
+     },
+     "statement": {
+      "period": {
+       "end": "2026-03-31",
+       "start": "2026-03-01"
+      },
+      "currency": "INR",
+      "account_holder": "Priya Raman",
+      "extraction_status": "extracted",
+      "extraction_coverage": "complete",
+      "reconciliation_consistent": true,
+      "extraction_coverage_meaning": "whether the statement's pages and rows were read completely; says nothing about the salary-matching window (salary_credit_match window_coverage)"
+     },
+     "month_filter": null,
+     "months_total": 1,
+     "largest_debit": {
+      "date": "2026-03-02",
+      "amount": "22000.00",
+      "description": "RENT/UPI/Suresh Nair",
+      "transaction": 2
+     },
+     "largest_credit": {
+      "date": "2026-03-01",
+      "amount": "85000.00",
+      "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY FEB",
+      "transaction": 1
+     },
+     "independently_verified": false
+    }
+   }
+  ],
+  "trace": [
+   {
+    "turn": 1,
+    "kind": "model",
+    "detail": {
+     "text": null,
+     "calls": [
+      "salary_credit_match",
+      "policy_lookup"
+     ],
+     "model": "gemini-3.5-flash-lite",
+     "usage": {
+      "total_tokens": 1962,
+      "output_tokens": 32,
+      "prompt_tokens": 1930,
+      "thoughts_tokens": null
+     },
+     "queue_ms": 0.0,
+     "latency_ms": 921.1,
+     "finish_reason": "STOP"
+    }
+   },
+   {
+    "turn": 1,
+    "kind": "tool",
+    "detail": {
+     "args": {},
+     "tool": "salary_credit_match",
+     "status": "ok",
+     "raw_args": null,
+     "error_code": null,
+     "latency_ms": 0.48,
+     "evidence_id": "T1",
+     "result_chars": 931
+    }
+   },
+   {
+    "turn": 1,
+    "kind": "tool",
+    "detail": {
+     "args": {
+      "query": "salaried income documentation requirements",
+      "top_k": 3
+     },
+     "tool": "policy_lookup",
+     "corpus": {
+      "candidate_chunks": 49,
+      "policy_documents_found": 8,
+      "policy_documents_expected": 8
+     },
+     "status": "ok",
+     "passages": [
+      {
+       "score": 0.7484,
+       "section": "1.4 Minimum Net Monthly Income Thresholds",
+       "evidence_id": "P1"
+      },
+      {
+       "score": 0.7452,
+       "section": "2.2 Salaried Income Documentation",
+       "evidence_id": "P2"
+      },
+      {
+       "score": 0.7133,
+       "section": "2.1 Purpose and Scope of Income Verification",
+       "evidence_id": "P3"
+      }
+     ],
+     "raw_args": null,
+     "error_code": null,
+     "latency_ms": 62.67,
+     "evidence_id": null,
+     "evidence_ids": [
+      "P1",
+      "P2",
+      "P3"
+     ],
+     "result_chars": 3396
+    }
+   },
+   {
+    "turn": 2,
+    "kind": "model",
+    "detail": {
+     "text": null,
+     "calls": [
+      "bank_transactions"
+     ],
+     "model": "gemini-3.5-flash-lite",
+     "usage": {
+      "total_tokens": 3338,
+      "output_tokens": 22,
+      "prompt_tokens": 3316,
+      "thoughts_tokens": null
+     },
+     "queue_ms": 0.0,
+     "latency_ms": 849.2,
+     "finish_reason": "STOP"
+    }
+   },
+   {
+    "turn": 2,
+    "kind": "tool",
+    "detail": {
+     "args": {
+      "limit": 10,
+      "month": "2026-03",
+      "offset": 0
+     },
+     "tool": "bank_transactions",
+     "status": "ok",
+     "raw_args": null,
+     "error_code": null,
+     "latency_ms": 0.22,
+     "evidence_id": "T2",
+     "result_chars": 1775
+    }
+   },
+   {
+    "turn": 3,
+    "kind": "model",
+    "detail": {
+     "text": null,
+     "calls": [
+      "bank_summary"
+     ],
+     "model": "gemini-3.5-flash-lite",
+     "usage": {
+      "total_tokens": 4106,
+      "output_tokens": 10,
+      "prompt_tokens": 4096,
+      "thoughts_tokens": null
+     },
+     "queue_ms": 0.0,
+     "latency_ms": 1211.8,
+     "finish_reason": "STOP"
+    }
+   },
+   {
+    "turn": 3,
+    "kind": "tool",
+    "detail": {
+     "args": {},
+     "tool": "bank_summary",
+     "status": "ok",
+     "raw_args": null,
+     "error_code": null,
+     "latency_ms": 0.26,
+     "evidence_id": "T3",
+     "result_chars": 1097
+    }
+   },
+   {
+    "turn": 4,
+    "kind": "model",
+    "detail": {
+     "text": null,
+     "calls": [
+      "submit_findings"
+     ],
+     "model": "gemini-3.5-flash-lite",
+     "usage": {
+      "total_tokens": 5136,
+      "output_tokens": 643,
+      "prompt_tokens": 4493,
+      "thoughts_tokens": null
+     },
+     "queue_ms": 0.0,
+     "latency_ms": 2250.7,
+     "finish_reason": "STOP"
+    }
+   },
+   {
+    "turn": 4,
+    "kind": "submit",
+    "detail": {
+     "status": "accepted",
+     "findings_kept": 3,
+     "findings_dropped": 1
+    }
+   }
+  ],
+  "verification": {
+   "findings_submitted": 4,
+   "findings_kept": 3,
+   "findings_dropped": 1,
+   "open_questions_dropped": 0,
+   "requirements_kept": 1,
+   "policy_available": true,
+   "submit_rejections": []
+  },
+  "limits": {
+   "max_turns": 6,
+   "turns_used": 4,
+   "max_tool_calls": 8,
+   "tool_calls_used": 4,
+   "tool_calls_refused": 0,
+   "max_policy_lookups": 3,
+   "policy_lookups_used": 1,
+   "deadline_seconds": 90.0,
+   "deadline_soft": true
+  },
+  "usage": {
+   "total_tokens": 14542,
+   "output_tokens": 707,
+   "prompt_tokens": 13835
+  },
+  "model": "gemini-3.5-flash-lite",
+  "provenance": {
+   "documents": "caller_submitted",
+   "independently_verified": false,
+   "note": "The documents are extraction results submitted by the caller; the tools compute over them deterministically but did not re-read the PDFs, and the applicant's identity is not verified."
+  },
+  "elapsed_ms": 5414.1,
+  "note": "Findings are evidence summaries for a human reviewer, written by a model and checked deterministically against the tool results. The salary_credit_match block is authoritative. Requirements restate policy text; their quotes were found in the policy, but whether a claim reads its quote correctly, and whether the applicant meets it, is not checked. Nothing here approves, rejects or scores a loan application."
+ },
+ "reviews": [],
+ "note": "Releasing files the evidence report for the case file; it does not decide the loan. The report was written by a model over caller-submitted synthetic documents and checked deterministically; requirement interpretations are not verified."
+}

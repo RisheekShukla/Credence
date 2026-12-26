@@ -4,6 +4,9 @@ import { createAssessment, listAssessments, reviewAssessment, runAgentOnce } fro
 import type { Assessment, AssessmentInput, AssessmentSummary, ServiceStatus } from "../api/types";
 import { Badge, Disclosure, ErrorBoundary, ErrorNotice, Icon, Spinner, Status } from "../ui/components";
 import { dateTime, humanize } from "../ui/format";
+import { RECORDED_ASSESSMENTS, recordedAssessment } from "../data";
+import { REPO_URL, SHOWCASE } from "../mode";
+import { OriginBadge, RecordedNote } from "./Documents";
 import { ReportView } from "./Report";
 import { OPEN_STATES, type Async, type Session } from "./session";
 import type { AgentReport } from "../api/types";
@@ -69,6 +72,40 @@ export function AssessmentStage({ session, input, fixture, service, assessment, 
     try { onQuick({ state: "ready", data: await runAgentOnce(input), tookMs: performance.now() - startedAt, at: Date.now() }); }
     catch (e) { onQuick({ state: "error", error: e }); }
   };
+
+  const recorded = SHOWCASE ? recordedAssessment(session.assessmentId) : null;
+  if (SHOWCASE) {
+    return (
+      <div className="stack" style={{ ["--gap" as string]: "16px" }}>
+        <article className="card">
+          <header className="card-head">
+            <div><h3>Evidence report</h3><p>An agent reads the extracted documents through fixed tools and looks up the lending policy. The server keeps only findings whose figures and quotes match their evidence.</p></div>
+          </header>
+          <div className="card-body stack" style={{ ["--gap" as string]: "14px" }}>
+            <div><div className="small muted" style={{ marginBottom: 6 }}>Question asked</div><div>{session.question}</div></div>
+            <div className="callout info"><Icon name="clock" /><div><strong>Shown from a recorded run</strong>
+              <div>Running the agent needs the service and costs up to 6 Gemini calls per report, so this hosted copy does not offer it. <a href={REPO_URL} target="_blank" rel="noreferrer">Clone the repository</a> to ask your own question.</div></div></div>
+          </div>
+        </article>
+        {!recorded && <div className="card empty"><h4>No recorded assessment for this case</h4>Nothing is shown in its place.</div>}
+        {recorded && (
+          <article className="card fade-in">
+            <header className="card-head">
+              <div><h3>Assessment <span className="mono muted" style={{ fontWeight: 500 }}>{recorded.summary.assessment_id.slice(0, 8)}</span> <OriginBadge origin={{ kind: "recorded", meta: recorded }} /></h3>
+                <p>{recorded.turns} model {recorded.turns === 1 ? "call" : "calls"} when it was recorded.</p></div>
+              <button className="btn primary" onClick={onReview}>Open the review step <Icon name="arrow" size={16} /></button>
+            </header>
+            <div className="card-body stack" style={{ ["--gap" as string]: "18px" }}>
+              <RecordedNote meta={recorded} what="Assessment recorded" />
+              {assessment ? <Progress status={assessment.status} /> : assessmentError === null && <div className="row small muted"><Spinner /> Loading the recorded assessment…</div>}
+              {assessmentError !== null && <ErrorNotice error={assessmentError} />}
+              {assessment?.report && <ErrorBoundary inline label="The report"><ReportView report={assessment.report} /></ErrorBoundary>}
+            </div>
+          </article>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="stack" style={{ ["--gap" as string]: "16px" }}>
@@ -146,7 +183,10 @@ export function ReviewStage({ currentId, assessment, error, refresh, onOpen, set
   const [sendError, setSendError] = useState<unknown>(null);
   const [conflict, setConflict] = useState(false);
 
-  const loadList = () => listAssessments().then((r) => { setList(r.assessments); setListError(null); }, setListError);
+  const loadList = () => {
+    if (SHOWCASE) { setList(RECORDED_ASSESSMENTS.map((r) => r.summary)); return; }
+    listAssessments().then((r) => { setList(r.assessments); setListError(null); }, setListError);
+  };
   useEffect(() => { loadList(); }, [currentId, assessment?.status]);
 
   const send = async (decision: "release" | "revise") => {
@@ -165,11 +205,13 @@ export function ReviewStage({ currentId, assessment, error, refresh, onOpen, set
   };
 
   const a = assessment;
-  const canReview = a?.status === "awaiting_review";
+  const canReview = !SHOWCASE && a?.status === "awaiting_review";
+  const recorded = SHOWCASE ? recordedAssessment(a?.assessment_id ?? null) : null;
   const atLimit = a ? a.revisions >= a.max_revisions : false;
   return (
     <div className="stack" style={{ ["--gap" as string]: "16px" }}>
-      {!currentId && <div className="card empty"><h4>No assessment open</h4>Run one in the Assessment step, or open a saved one below.</div>}
+      {!currentId && <div className="card empty"><h4>No assessment open</h4>{SHOWCASE ? "Open a recorded one below." : "Run one in the Assessment step, or open a saved one below."}</div>}
+      {recorded && <RecordedNote meta={recorded} what="Assessment recorded" />}
       {error !== null && <ErrorNotice error={error} onRetry={refresh} />}
       {currentId && !a && error === null && <div className="card card-pad row small muted"><Spinner /> Loading the assessment…</div>}
       {a && (
@@ -213,7 +255,8 @@ export function ReviewStage({ currentId, assessment, error, refresh, onOpen, set
                     {sendError !== null && !conflict && <div style={{ marginTop: 12 }}><ErrorNotice error={sendError} /></div>}
                   </div>
                 )}
-                {!canReview && a.status !== "released" && <p className="small muted">Actions become available when the report is ready for review.</p>}
+                {SHOWCASE && a.status === "awaiting_review" && <div className="callout info"><Icon name="clock" /><div><strong>Waiting for a reviewer</strong><div>This recorded report has not been reviewed. Releasing it (no model call) or requesting a revision (up to 3 Gemini calls) is available when you run the project locally.</div></div></div>}
+                {!SHOWCASE && !canReview && a.status !== "released" && <p className="small muted">Actions become available when the report is ready for review.</p>}
                 {a.reviews.length > 0 && (
                   <div>
                     <div className="section-title">History</div>
@@ -232,7 +275,7 @@ export function ReviewStage({ currentId, assessment, error, refresh, onOpen, set
           </div>
         </>
       )}
-      <Disclosure title="Saved assessments" hint={list ? `${list.length} on this server` : ""} defaultOpen={!currentId}>
+      <Disclosure title={SHOWCASE ? "Recorded assessments" : "Saved assessments"} hint={list ? `${list.length} ${SHOWCASE ? "recorded, one per case" : "on this server"}` : ""} defaultOpen={!currentId}>
         {listError !== null && <ErrorNotice error={listError} onRetry={loadList} />}
         {list && list.length === 0 && <p className="muted small">None yet.</p>}
         {list && list.length > 0 && (

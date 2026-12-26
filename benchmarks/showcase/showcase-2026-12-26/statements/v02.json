@@ -1,0 +1,454 @@
+{
+ "filename": "v02_native.pdf",
+ "status": "extracted",
+ "unfinished": [],
+ "document": {
+  "pages": 1,
+  "pages_native": 1,
+  "pages_ocr": 0,
+  "ocr_ms_total": 0.0,
+  "page_details": [
+   {
+    "page_number": 1,
+    "source": "native",
+    "words": 137,
+    "lines": 20,
+    "native_chars": 842,
+    "ocr_ms": null
+   }
+  ]
+ },
+ "text": null,
+ "layout": "split",
+ "date_format": "dmy_text",
+ "period": {
+  "start": "2026-03-01",
+  "end": "2026-04-30"
+ },
+ "currency": "INR",
+ "fields": {
+  "account_holder": {
+   "value": "Suresh Pillai",
+   "ref": "p1:L3"
+  },
+  "account_number": {
+   "value": "XXXXXX5528",
+   "ref": "p1:L4"
+  },
+  "statement_period": {
+   "value": "01 Mar 2026 to 30 Apr 2026",
+   "ref": "p1:L5"
+  },
+  "currency": {
+   "value": "INR",
+   "ref": "p1:L6"
+  }
+ },
+ "pages": [
+  {
+   "page_number": 1,
+   "column_map": "detected",
+   "map_reason": null,
+   "columns": [
+    {
+     "role": "date",
+     "x0": 0.0,
+     "x1": 96.25299453735352,
+     "header": "Date"
+    },
+    {
+     "role": "description",
+     "x0": 96.25299453735352,
+     "x1": 258.2522430419922,
+     "header": "Description"
+    },
+    {
+     "role": "debit",
+     "x0": 258.2522430419922,
+     "x1": 415.37474822998047,
+     "header": "Debit"
+    },
+    {
+     "role": "credit",
+     "x0": 415.37474822998047,
+     "x1": 497.3710250854492,
+     "header": "Credit"
+    },
+    {
+     "role": "balance",
+     "x0": 497.3710250854492,
+     "x1": 595.0,
+     "header": "Balance"
+    }
+   ],
+   "table_rows": 8,
+   "date_rows": 8,
+   "transactions": 8,
+   "continuation_rows": 0,
+   "unparsed_rows": 0
+  }
+ ],
+ "balances": [
+  {
+   "kind": "opening",
+   "page": 1,
+   "ref": "p1:L7",
+   "value": "61000.00"
+  },
+  {
+   "kind": "closing",
+   "page": 1,
+   "ref": "p1:L17",
+   "value": "183460.00"
+  },
+  {
+   "kind": "total_debits",
+   "page": 1,
+   "ref": "p1:L18",
+   "value": "131940.00"
+  },
+  {
+   "kind": "total_credits",
+   "page": 1,
+   "ref": "p1:L18",
+   "value": "254400.00"
+  }
+ ],
+ "transactions": [
+  {
+   "index": 1,
+   "page": 1,
+   "lines": [
+    "p1:L9"
+   ],
+   "date_raw": "02 Mar 2026",
+   "date": "2026-03-02",
+   "description": "NEFT CR/NILGIRI ENGINEERING WORKS/SALARY FEB",
+   "reference": null,
+   "debit": null,
+   "credit": "84800.00",
+   "amount": null,
+   "balance": "145800.00",
+   "direction": "credit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 2,
+   "page": 1,
+   "lines": [
+    "p1:L10"
+   ],
+   "date_raw": "06 Mar 2026",
+   "date": "2026-03-06",
+   "description": "RENT/UPI/Lakshmi Estates",
+   "reference": null,
+   "debit": "28000.00",
+   "credit": null,
+   "amount": null,
+   "balance": "117800.00",
+   "direction": "debit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 3,
+   "page": 1,
+   "lines": [
+    "p1:L11"
+   ],
+   "date_raw": "15 Mar 2026",
+   "date": "2026-03-15",
+   "description": "UPI/DR/QuickBite Foods 8812",
+   "reference": null,
+   "debit": "640.00",
+   "credit": null,
+   "amount": null,
+   "balance": "117160.00",
+   "direction": "debit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 4,
+   "page": 1,
+   "lines": [
+    "p1:L12"
+   ],
+   "date_raw": "31 Mar 2026",
+   "date": "2026-03-31",
+   "description": "NEFT CR/NILGIRI ENGINEERING WORKS/SALARY MAR",
+   "reference": null,
+   "debit": null,
+   "credit": "84800.00",
+   "amount": null,
+   "balance": "201960.00",
+   "direction": "credit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 5,
+   "page": 1,
+   "lines": [
+    "p1:L13"
+   ],
+   "date_raw": "03 Apr 2026",
+   "date": "2026-04-03",
+   "description": "EMI/CAR LOAN/C-3390",
+   "reference": null,
+   "debit": "16200.00",
+   "credit": null,
+   "amount": null,
+   "balance": "185760.00",
+   "direction": "debit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 6,
+   "page": 1,
+   "lines": [
+    "p1:L14"
+   ],
+   "date_raw": "06 Apr 2026",
+   "date": "2026-04-06",
+   "description": "NEFT CR/NILGIRI ENGINEERING WORKS/SALARY MAR",
+   "reference": null,
+   "debit": null,
+   "credit": "84800.00",
+   "amount": null,
+   "balance": "270560.00",
+   "direction": "credit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 7,
+   "page": 1,
+   "lines": [
+    "p1:L15"
+   ],
+   "date_raw": "09 Apr 2026",
+   "date": "2026-04-09",
+   "description": "NEFT DR/NILGIRI ENGINEERING WORKS/REVERSAL",
+   "reference": null,
+   "debit": "84800.00",
+   "credit": null,
+   "amount": null,
+   "balance": "185760.00",
+   "direction": "debit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  },
+  {
+   "index": 8,
+   "page": 1,
+   "lines": [
+    "p1:L16"
+   ],
+   "date_raw": "20 Apr 2026",
+   "date": "2026-04-20",
+   "description": "ELECTRICITY BILL/CITY POWER UTILITY",
+   "reference": null,
+   "debit": "2300.00",
+   "credit": null,
+   "amount": null,
+   "balance": "183460.00",
+   "direction": "debit",
+   "status": "ok",
+   "issue": null,
+   "source": "deterministic",
+   "extended_by_fallback": false,
+   "category": null,
+   "category_confidence": null,
+   "category_status": null,
+   "category_reason": null
+  }
+ ],
+ "coverage": {
+  "pages_read": 1,
+  "pages_with_table": 1,
+  "pages_without_column_map": [],
+  "table_rows": 8,
+  "transactions_ok": 8,
+  "transactions_ambiguous": 0,
+  "continuation_rows": 0,
+  "unparsed_rows": [],
+  "suspected_skipped_rows": 0,
+  "completeness": "complete",
+  "reasons": [],
+  "note": "complete = every row inside the detected transaction tables was parsed into a transaction; it does not prove that the statement lists every transaction of the account."
+ },
+ "reconciliation": {
+  "running": {
+   "checked": 8,
+   "passed": 8,
+   "failed": [],
+   "not_checked": []
+  },
+  "page_transitions": {
+   "checked": 0,
+   "passed": 0,
+   "failed": [],
+   "not_checked": []
+  },
+  "global_check": {
+   "result": "pass",
+   "opening": "61000.00",
+   "total_credits": "254400.00",
+   "total_debits": "131940.00",
+   "computed_closing": "183460.00",
+   "reported_closing": "183460.00",
+   "difference": "0.00",
+   "reason": null,
+   "transactions_summed": 8
+  },
+  "consistent": true,
+  "note": "pass = the printed balances and amounts are arithmetically consistent; it does not prove that the statement is complete. Ambiguous transactions and unparsed rows break the running chain and block the global check; they are never counted as zero."
+ },
+ "aggregates": {
+  "basis": {
+   "transactions": 8,
+   "credits": 3,
+   "debits": 5,
+   "total_credits": "254400.00",
+   "total_debits": "131940.00",
+   "net": "122460.00"
+  },
+  "excluded_ambiguous": 0,
+  "excluded_unparsed_rows": 0,
+  "by_month": {
+   "2026-03": {
+    "transactions": 4,
+    "credits": 2,
+    "debits": 2,
+    "total_credits": "169600.00",
+    "total_debits": "28640.00",
+    "net": "140960.00"
+   },
+   "2026-04": {
+    "transactions": 4,
+    "credits": 1,
+    "debits": 3,
+    "total_credits": "84800.00",
+    "total_debits": "103300.00",
+    "net": "-18500.00"
+   }
+  },
+  "undated": 0,
+  "by_category": null,
+  "unclassified": null,
+  "largest_credit": {
+   "index": 1,
+   "amount": "84800.00",
+   "description": "NEFT CR/NILGIRI ENGINEERING WORKS/SALARY FEB"
+  },
+  "largest_debit": {
+   "index": 7,
+   "amount": "84800.00",
+   "description": "NEFT DR/NILGIRI ENGINEERING WORKS/REVERSAL"
+  },
+  "note": "Totals cover parsed transactions with one direction and a balance; ambiguous transactions and unparsed rows are excluded, never counted as zero. See coverage before reading these as the account's activity."
+ },
+ "fallback": {
+  "requested": false,
+  "pages_eligible": [],
+  "pages_attempted": [],
+  "pages_skipped": [],
+  "accepted": 0,
+  "extended": 0,
+  "rejected": 0,
+  "pages": []
+ },
+ "classification": {
+  "requested": false,
+  "eligible": 0,
+  "batches_total": 0,
+  "batches_done": 0,
+  "classified": 0,
+  "uncertain": 0,
+  "unclassified": 0,
+  "budget_exhausted": false,
+  "categories": [
+   "salary",
+   "business_income",
+   "interest",
+   "refund",
+   "transfer_in",
+   "transfer_out",
+   "loan_emi",
+   "rent",
+   "utilities",
+   "card_payment",
+   "purchase",
+   "cash_withdrawal",
+   "bank_charge",
+   "tax",
+   "insurance",
+   "investment",
+   "cash_deposit",
+   "other"
+  ]
+ },
+ "provider_calls": [],
+ "provider_calls_max": 15,
+ "deadline": {
+  "seconds": 120.0,
+  "soft": true,
+  "expired": false,
+  "elapsed_ms": 24.7666000504978
+ },
+ "timings_ms": {
+  "read_queue": 0.02629996743053198,
+  "read": 21.804200077895075,
+  "layout": 0.3550999681465328,
+  "parse": 1.871699991170317,
+  "fallback": 0.04409998655319214,
+  "classify": 0.025100016500800848,
+  "reconcile": 0.24849997134879231,
+  "total": 24.467999988701195
+ }
+}

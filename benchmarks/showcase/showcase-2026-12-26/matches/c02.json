@@ -1,0 +1,127 @@
+{
+ "outcome": "provisional_match",
+ "reasons": [
+  "window_coverage_incomplete",
+  "amount_equals_gross_not_net"
+ ],
+ "provenance": {
+  "salary_slip": "caller_submitted",
+  "bank_statement": "caller_submitted",
+  "independently_verified": false,
+  "note": "Both extraction results were submitted by the caller. This service did not read the documents; it checked the submission's shape and internal consistency only, so a consistently edited submission cannot be detected. Treat every outcome as consistency between the submitted extractions, not proof that the salary was paid."
+ },
+ "window": {
+  "anchor": "2026-03-31",
+  "start": "2026-03-26",
+  "end": "2026-04-15",
+  "days_before": 5,
+  "days_after": 15
+ },
+ "window_coverage": {
+  "status": "incomplete",
+  "reasons": [
+   "window_starts_before_statement: 2026-03-26 to 2026-03-31 not covered"
+  ],
+  "statement_start": "2026-04-01",
+  "statement_end": "2026-04-30",
+  "period_source": "printed",
+  "unreadable_in_window": []
+ },
+ "salary_slip": {
+  "employee_name": "Priya Raman",
+  "employer_name": "Meridian Textiles Private Limited",
+  "pay_period": "2026-03",
+  "net_salary": "72500.00",
+  "gross_salary": "85000.00",
+  "currency": "INR"
+ },
+ "statement": {
+  "account_holder": "Priya Raman",
+  "period_start": "2026-04-01",
+  "period_end": "2026-04-30",
+  "currency": "INR",
+  "status": "extracted_with_issues",
+  "completeness": "complete"
+ },
+ "identity": {
+  "verified": false,
+  "name_comparison": "same",
+  "employee_name": "Priya Raman",
+  "account_holder": "Priya Raman",
+  "note": "Not verified. The employee name on the slip and the account holder on the statement are compared as lower-case word tokens of two caller-submitted strings. Identity verification needs evidence this endpoint does not have (KYC records, account ownership); the comparison never changes the outcome."
+ },
+ "match": {
+  "transaction": 1,
+  "date": "2026-04-01",
+  "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY MAR",
+  "credit": "85000.00",
+  "balance": "193228.55",
+  "lines": [
+   "p1:L9"
+  ],
+  "amount_kind": "gross",
+  "employer_evidence": "present",
+  "salary_keyword": true,
+  "period_label": "same_month",
+  "balance_continuity": "pass",
+  "balance_continuity_detail": "opening balance 108228.55 + 85000.00 = 193228.55",
+  "rank": [
+   0,
+   1,
+   1,
+   1
+  ],
+  "discrepancies": [
+   "amount_equals_gross_not_net"
+  ]
+ },
+ "candidates": [
+  {
+   "transaction": 1,
+   "date": "2026-04-01",
+   "description": "NEFT CR/MERIDIAN TEXTILES PVT LTD/SALARY MAR",
+   "credit": "85000.00",
+   "balance": "193228.55",
+   "lines": [
+    "p1:L9"
+   ],
+   "amount_kind": "gross",
+   "employer_evidence": "present",
+   "salary_keyword": true,
+   "period_label": "same_month",
+   "balance_continuity": "pass",
+   "balance_continuity_detail": "opening balance 108228.55 + 85000.00 = 193228.55",
+   "rank": [
+    0,
+    1,
+    1,
+    1
+   ],
+   "discrepancies": [
+    "amount_equals_gross_not_net"
+   ]
+  }
+ ],
+ "amount_only_credits": [],
+ "submission_checks": [
+  {
+   "name": "net_salary_on_line",
+   "result": "pass",
+   "detail": "72500.00 on p1:L13"
+  },
+  {
+   "name": "gross_salary_on_line",
+   "result": "pass",
+   "detail": "85000.00 on p1:L12"
+  },
+  {
+   "name": "pay_period_normalized",
+   "result": "pass",
+   "detail": "'March 2026' → 2026-03"
+  }
+ ],
+ "reviewer_flags": [
+  "window_coverage_incomplete: a candidate could lie in the part of the window that was not read"
+ ],
+ "note": "Transaction matching only: evidence for a human reviewer about one credit. It does not verify the applicant's identity or the documents' authenticity, and it does not approve, reject or score a loan application."
+}

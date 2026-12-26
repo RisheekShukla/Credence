@@ -180,6 +180,10 @@ python -m pytest -m db                 # persistence, retrieval and review tests
 cd frontend && npm test && npm run build
 ```
 
+## Hosted showcase
+
+A static build of the frontend can be hosted without any backend (`npm run build:showcase`, configured for Vercel in `frontend/vercel.json`). It contains the walkthrough video and the six synthetic cases, and every step it shows is a response recorded from the real service by `scripts/record_showcase.py`, labelled "Recorded run" with its source file and commit (`benchmarks/showcase/showcase-2026-12-26/`). Nothing runs live there: no uploads, no model calls and no reviewer actions. Those need the local setup above.
+
 ## Documentation
 
 | Document | Contents |

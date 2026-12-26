@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { BENCHMARKS } from "../data";
 import { WorkflowDiagram } from "../diagrams/diagrams";
 import { Badge, Icon } from "../ui/components";
+import { AUTHOR, REPO_URL, SHOWCASE } from "../mode";
 
 /** Illustrative product preview. The figures are those of synthetic case C01 (fixture s10 + v01), typed here
  *  for the picture only: nothing in it is fetched, and it is labelled as illustrative on the page. */
@@ -76,18 +77,33 @@ export default function Landing() {
             <div className="actions">
               <Link to="/demo" className="btn primary lg">Open the workspace <Icon name="arrow" size={18} /></Link>
               <Link to="/architecture" className="btn lg">How it is built</Link>
+              <a href="#walkthrough" className="btn lg ghost"><Icon name="spark" size={16} /> Watch the walkthrough</a>
             </div>
             <div className="assurances">
               <span><Icon name="shield" size={15} /> Never approves or rejects a loan</span>
               <span><Icon name="scale" size={15} /> Arithmetic in code, not in a model</span>
               <span><Icon name="doc" size={15} /> Synthetic documents only</span>
             </div>
+            <p className="byline">Designed and built by <b>{AUTHOR}</b> as an AI engineering project. <a href={REPO_URL} target="_blank" rel="noreferrer">Source, tests and benchmarks on GitHub <Icon name="external" size={13} /></a></p>
           </div>
           <WorkspacePreview />
         </div>
       </section>
 
       <div className="container">
+        <section className="section" id="walkthrough">
+          <div className="section-head">
+            <span className="eyebrow">Walkthrough</span>
+            <h2>The whole project in 2 minutes 40 seconds.</h2>
+            <p>A narrated tour of the running application, from the source PDFs to a released evidence report. Recorded from the real interface on synthetic cases with no model calls; the voice is synthesized.</p>
+          </div>
+          <div className="video-frame">
+            <video controls preload="metadata" poster="/media/credence-intro-poster.jpg" aria-label="Narrated walkthrough of Credence">
+              <source src="/media/credence-intro.mp4" type="video/mp4" />
+            </video>
+          </div>
+        </section>
+
         <section className="section">
           <div className="section-head">
             <span className="eyebrow">The problem</span>
@@ -219,7 +235,7 @@ export default function Landing() {
         <section className="cta-band">
           <div>
             <h2>Walk through a case.</h2>
-            <p>Six synthetic applicants, from a clean match to an ambiguous double credit. Statement parsing and matching run live; salary slips can be opened from a recorded run or processed live.</p>
+            <p>Six synthetic applicants, from a clean match to an ambiguous double credit. {SHOWCASE ? "Every step opens from a response recorded from the real service." : "Statement parsing and matching run live; salary slips can be opened from a recorded run or processed live."}</p>
           </div>
           <Link to="/demo" className="btn lg">Open the workspace <Icon name="arrow" size={18} /></Link>
         </section>

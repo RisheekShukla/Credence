@@ -3,6 +3,8 @@ import type { BankStatement, ServiceStatus, SalarySlip, SlipField } from "../api
 import { Badge, CheckItem, Disclosure, ErrorBoundary, ErrorNotice, Field, Icon, RawJson, Spinner, Status } from "../ui/components";
 import { date, dateTime, humanize, money, ms } from "../ui/format";
 import type { DemoCase } from "../data";
+import type { RecordedMeta } from "../data";
+import { SHOWCASE } from "../mode";
 import type { Async, Origin } from "./session";
 
 /** Where a result came from. Recorded and live are never styled alike. */
@@ -11,6 +13,13 @@ export function OriginBadge({ origin }: { origin?: Origin }) {
   if (origin.kind === "recorded") return <Badge tone="warn" title={`${origin.meta.source} · commit ${origin.meta.commit}`}><Icon name="clock" size={12} /> Recorded run</Badge>;
   if (origin.kind === "upload") return <Badge tone="info"><Icon name="doc" size={12} /> Your upload · live</Badge>;
   return <Badge tone="good"><i className="dot" /> Live · {origin.variant}</Badge>;
+}
+
+/** Where and when a recorded response was saved. Shown with every recorded result. */
+export function RecordedNote({ meta, what = "Recorded" }: { meta: RecordedMeta; what?: string }) {
+  return (
+    <div className="provenance"><Icon name="clock" size={14} /><span>{what} on {dateTime(meta.recorded_at)} by the live API (<span className="mono">{meta.source}</span>, commit {meta.commit}{meta.model ? `, ${meta.model}` : ""}). Nothing was called now.</span></div>
+  );
 }
 
 function Loading({ label }: { label: string }) {
@@ -89,13 +98,13 @@ export function SlipCard({ c, slip, service, onLoad, onUpload }: {
               title="Recorded run" cost={<Badge tone="outline">No model call</Badge>}
               detail={recorded ? `Saved API response from benchmark ${recorded.label}${recorded.variant === "scanned" ? " (scanned variant)" : ""}.` : "No successful recording exists for this slip."}
               onClick={() => recorded && onLoad({ kind: "recorded", meta: recorded })} />
-            <SourceOption selected={chosen?.kind === "live"} disabled={!llm || busy || !liveFile}
+            <SourceOption selected={chosen?.kind === "live"} disabled={SHOWCASE || !llm || busy || !liveFile}
               title="Process live" cost={<Badge tone="warn">1 Gemini call</Badge>}
-              detail={llm ? <>Extract the {variant} PDF now{variant === "scanned" ? " with OCR" : ""}.</> : "The service has no LLM configured."}
+              detail={SHOWCASE ? "Available when you run the project locally." : llm ? <>Extract the {variant} PDF now{variant === "scanned" ? " with OCR" : ""}.</> : "The service has no LLM configured."}
               onClick={() => liveFile && onLoad({ kind: "live", variant, file: liveFile })} />
           </div>
         )}
-        <div className="spread">
+        {!SHOWCASE && <div className="spread">
           {c?.slip.files.scanned ? (
             <div className="row xsmall muted">Live source
               {(["native", "scanned"] as const).map((v) => (
@@ -104,7 +113,7 @@ export function SlipCard({ c, slip, service, onLoad, onUpload }: {
             </div>
           ) : <span />}
           <UploadButton label="Upload a synthetic slip" onFile={onUpload} disabled={busy || !llm} />
-        </div>
+        </div>}
         {slip.state === "idle" && <div className="empty"><h4>Choose how to read this slip</h4>{c ? "Open the recorded run, or process the PDF live." : "Uploading a slip uses one Gemini call."}</div>}
         {slip.state === "loading" && <Loading label={slip.origin?.kind === "recorded" ? "Loading the recorded response…" : "Extracting with one Gemini call…"} />}
         {slip.state === "error" && <ErrorNotice error={slip.error} />}
@@ -205,18 +214,19 @@ export function StatementCard({ c, statement, onLoad, onUpload }: {
         <OriginBadge origin={chosen} />
       </div>
       <div className="stack" style={{ ["--gap" as string]: "14px" }}>
-        <div className="row">
+        {chosen?.kind === "recorded" && statement.state === "ready" && <RecordedNote meta={chosen.meta} />}
+        {!SHOWCASE && <div className="row">
           {c && (
             <button className="btn sm" disabled={busy} onClick={() => onLoad({ kind: "live", variant: "native", file: c.statement.files.native })}>
               <Icon name="refresh" size={14} /> Parse again <span className="cost">no model call</span>
             </button>
           )}
           <UploadButton label="Upload a synthetic statement" onFile={onUpload} disabled={busy} />
-        </div>
+        </div>}
         {statement.state === "idle" && <div className="empty"><h4>No statement yet</h4>Upload a synthetic statement PDF.</div>}
-        {statement.state === "loading" && <Loading label="Parsing the statement…" />}
+        {statement.state === "loading" && <Loading label={statement.origin?.kind === "recorded" ? "Loading the recorded response…" : "Parsing the statement…"} />}
         {statement.state === "error" && <ErrorNotice error={statement.error} />}
-        {statement.state === "ready" && <ErrorBoundary inline label="The bank statement"><StatementResult d={statement.data} tookMs={statement.tookMs} /></ErrorBoundary>}
+        {statement.state === "ready" && <ErrorBoundary inline label="The bank statement"><StatementResult d={statement.data} tookMs={statement.tookMs} recorded={statement.origin?.kind === "recorded"} /></ErrorBoundary>}
       </div>
     </div>
   );
@@ -227,7 +237,7 @@ const NOT_READ: Record<string, [string, string]> = {
   not_a_bank_statement: ["Not a bank statement", "No transaction table with date, amount and balance columns was found in this document."],
 };
 
-function StatementResult({ d, tookMs }: { d: BankStatement; tookMs: number }) {
+function StatementResult({ d, tookMs, recorded }: { d: BankStatement; tookMs: number; recorded?: boolean }) {
   const cov = d.coverage, rec = d.reconciliation, f = d.fields || {};
   // The server returns no coverage block when the document was not read as a statement.
   if (!cov) {
@@ -268,7 +278,7 @@ function StatementResult({ d, tookMs }: { d: BankStatement; tookMs: number }) {
           <dt>Pages</dt><dd>{d.document.pages_native} native, {d.document.pages_ocr} OCR</dd>
           <dt>Rows</dt><dd>{cov.transactions_ok} ok · {cov.transactions_ambiguous} ambiguous · {cov.unparsed_rows.length} unparsed · {cov.suspected_skipped_rows} suspected skipped</dd>
           <dt>Note</dt><dd>{cov.note}</dd>
-          <dt>Round trip</dt><dd>{ms(tookMs)}</dd>
+          <dt>{recorded ? "Load time" : "Round trip"}</dt><dd>{ms(tookMs)}</dd>
         </dl>
         <div style={{ marginTop: 12 }}><RawJson data={d} /></div>
       </Disclosure>
