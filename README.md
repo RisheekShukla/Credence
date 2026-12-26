@@ -2,20 +2,21 @@
 
 # Credence
 
-**Financial document intelligence for income verification.**
+**Financial document intelligence for income verification.** · **[Live demo: credence-di.vercel.app](https://credence-di.vercel.app/)**
 Reads salary slips and bank statements, reconciles the figures in code, and has a bounded AI agent assemble evidence a human reviewer can check line by line.
 
+[![Live demo](https://img.shields.io/badge/live_demo-recorded_showcase-0d6e66)](https://credence-di.vercel.app/)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-service-009688?logo=fastapi&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL_17-pgvector-4169E1?logo=postgresql&logoColor=white)
 ![LangGraph](https://img.shields.io/badge/LangGraph-1.3-1C3C3C)
 ![React](https://img.shields.io/badge/React_19-TypeScript-61DAFB?logo=react&logoColor=black)
-![Tests](https://img.shields.io/badge/tests-627_offline_%2B_16_frontend-1f7a44)
+![Tests](https://img.shields.io/badge/tests-627_offline_%2B_22_frontend-1f7a44)
 ![Data](https://img.shields.io/badge/data-synthetic_only-9a5b06)
 
 </div>
 
-> **Scope.** Credence is an engineering project built on fictional lending policies and synthetic documents. It prepares evidence; it never approves, rejects or scores a loan. It is not deployed and has no users.
+> **Scope.** Credence is an engineering project built on fictional lending policies and synthetic documents. It prepares evidence; it never approves, rejects or scores a loan. The service itself is not deployed and has no users; the [live demo](https://credence-di.vercel.app/) is a static copy of the interface that shows recorded runs.
 
 https://github.com/user-attachments/assets/3916c397-a0e4-4df8-b2da-44298965c945
 
@@ -182,7 +183,7 @@ cd frontend && npm test && npm run build
 
 ## Hosted showcase
 
-A static build of the frontend can be hosted without any backend (`npm run build:showcase`, configured for Vercel in `frontend/vercel.json`). It contains the walkthrough video and the six synthetic cases, and every step it shows is a response recorded from the real service by `scripts/record_showcase.py`, labelled "Recorded run" with its source file and commit (`benchmarks/showcase/showcase-2026-12-26/`). Nothing runs live there: no uploads, no model calls and no reviewer actions. Those need the local setup above.
+The live demo at **https://credence-di.vercel.app/** is a static build of the frontend, hosted without any backend (`npm run build:showcase`, configured for Vercel in `frontend/vercel.json`). It contains the walkthrough video and the six synthetic cases, and every step it shows is a response recorded from the real service by `scripts/record_showcase.py`, labelled "Recorded run" with its source file and commit (`benchmarks/showcase/showcase-2026-12-26/`). Nothing runs live there: no uploads, no model calls and no reviewer actions. Those need the local setup above.
 
 ## Documentation
 
